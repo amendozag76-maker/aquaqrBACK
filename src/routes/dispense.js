@@ -14,6 +14,7 @@ const { membershipCoverage } = require('../utils/memberships');
 const { chargeDispenseTx } = require('../utils/dispenseCharge');
 const dispenseMeter = require('../utils/dispenseMeter');
 const flowMonitor = require('../utils/flowMonitor');
+const hostCounter = require('../utils/hostCounter');
 const courtesies = require('../utils/courtesies');
 
 /* ----------------------------------------------------------------------------- */
@@ -1303,6 +1304,17 @@ function activeCancelKey(lock) {
   ].join(':');
 }
 
+/* GET /api/dispense/host-machine: máquina del socio anfitrión para vender desde mostrador */
+router.get('/host-machine', requireAuth, async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ machine: await hostCounter.hostMachineFor(req.auth.userId) });
+  } catch (error) {
+    console.error('GET /api/dispense/host-machine error', error);
+    return res.status(500).json({ error: 'No se pudo consultar tu máquina' });
+  }
+});
+
 /* ----------------------------------------------------------------------------- */
 /* POST /api/dispense                                                            */
 /* Body: { liters:number, machineId?:string, location?:string }                  */
@@ -1374,9 +1386,12 @@ router.post('/', requireAuth, async (req, res) => {
     ));
     assertWaterserverAccepted(commandOut);
 
+    // Venta de mostrador: la hace el socio de esa máquina con su propia cuenta.
+    const channel = await hostCounter.dispenseChannel(userId, pricing.machine?.id || safeMachineId);
     const dispense = await prisma.dispense.create({
       data: {
         userId,
+        channel,
         liters: ltrs,
         pricePerLiterCents,
         totalCents,

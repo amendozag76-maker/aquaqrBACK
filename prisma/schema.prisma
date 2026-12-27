@@ -148,6 +148,8 @@ model Dispense {
   status             DispenseStatus @default(COMPLETED)
   machineId          String?
   machineLocation    String?
+  // APP: el cliente con su propia cuenta. COUNTER: lo despachó el socio anfitrión desde su mostrador.
+  channel            String         @default("APP")
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
   user               User           @relation(fields: [userId], references: [id])
