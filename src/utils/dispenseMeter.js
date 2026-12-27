@@ -139,6 +139,16 @@ function measureDispense(txId, nowMs = Date.now()) {
   return measureTracker(trackers.get(txId), nowMs);
 }
 
+// Despachos que se están siguiendo en esa máquina (para vigilar el caudal).
+function activeTrackers(hardwareId) {
+  const hw = normHw(hardwareId);
+  return [...trackers].filter(([, tracker]) => tracker.hardwareId === hw || tracker.hardwareId === null);
+}
+
+function trackerIds() {
+  return new Set(trackers.keys());
+}
+
 function endDispense(txId) {
   trackers.delete(txId);
 }
@@ -157,4 +167,6 @@ module.exports = {
   beginDispense,
   measureDispense,
   endDispense,
+  activeTrackers,
+  trackerIds,
 };

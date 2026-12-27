@@ -70,7 +70,9 @@ function ingestTelemetry(payload = {}) {
   };
 
   telemetryByHardwareId.set(parsed.hardwareId, nextTelemetry);
-  recordFrame(parsed.hardwareId, parsed.flowmeterPulses, Date.now());
+  const nowMs = Date.now();
+  recordFrame(parsed.hardwareId, parsed.flowmeterPulses, nowMs);
+  require('./flowMonitor').watchFrame(parsed.hardwareId, nowMs);
   return nextTelemetry;
 }
 

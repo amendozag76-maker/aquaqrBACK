@@ -13,6 +13,7 @@ const { requireMachineCoins } = require('../utils/machineCoins');
 const { membershipCoverage } = require('../utils/memberships');
 const { chargeDispenseTx } = require('../utils/dispenseCharge');
 const dispenseMeter = require('../utils/dispenseMeter');
+const flowMonitor = require('../utils/flowMonitor');
 const courtesies = require('../utils/courtesies');
 
 /* ----------------------------------------------------------------------------- */
@@ -1078,6 +1079,7 @@ function handleMonitorLine(line) {
 
   resolveMonitorWaiters(monitorState.latestFrame);
   if (parsed) dispenseMeter.recordFrame(parsed.machineHardwareId, parsed.flowmeterPulses, monitorState.latestFrame.receivedAt);
+  if (parsed) flowMonitor.watchFrame(parsed.machineHardwareId, monitorState.latestFrame.receivedAt);
 
   maybeCompleteDispenseFromTelemetry(parsed).catch((error) => {
     console.error('[Dispense] Error en cierre automatico por telemetria', error);
