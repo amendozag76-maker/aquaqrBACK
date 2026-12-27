@@ -4,6 +4,7 @@ const express = require('express');
 const { requireManagement, sendAccessError } = require('../utils/managementAccess');
 const A = require('../utils/machineAlerts');
 const push = require('../utils/push');
+const hostCounter = require('../utils/hostCounter');
 
 const router = express.Router();
 
@@ -21,6 +22,15 @@ router.get('/manage', requireManagement, async (req, res) => {
 });
 router.patch('/manage/:id', requireManagement, async (req, res) => {
   try { return res.json({ alert: await A.updateAlert(req.management, req.params.id, req.body || {}) }); } catch (error) { return send(res, error, 'update'); }
+});
+
+// Piloto EVA: ventas del mes por canal (mostrador del anfitrión vs. clientes con app). Solo administrador.
+router.get('/channels', requireManagement, async (req, res) => {
+  try {
+    if (req.management.role !== 'ADMIN') return res.status(403).json({ error: 'Solo el administrador' });
+    res.set('Cache-Control', 'no-store');
+    return res.json(await hostCounter.channelStats({ month: req.query.month }));
+  } catch (error) { return send(res, error, 'channels'); }
 });
 
 router.get('/push/public-key', requireManagement, async (req, res) => {
