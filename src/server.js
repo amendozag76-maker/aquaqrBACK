@@ -80,6 +80,7 @@ app.use('/api/maintenance', express.json({ limit: '12mb' }), require('./routes/m
 app.use('/api/settlements', express.json({ limit: '12mb' }), require('./routes/settlements'));
 app.use('/api/courtesies', express.json(), require('./routes/courtesies'));
 app.use('/api/complaints', express.json({ limit: '12mb' }), require('./routes/complaints'));
+app.use('/api/alerts', express.json(), require('./routes/alerts'));
 
 app.use(express.json());
 app.use('/stickers', express.static(path.join(__dirname, '..', 'stickers')));

@@ -549,3 +549,48 @@ model ComplaintMessage {
 
   @@index([complaintId, createdAt])
 }
+
+// Alertas de operación de una máquina (p. ej. flujo bajo al llenar). Las ve el administrador
+// en el panel y le llegan como notificación al celular.
+model MachineAlert {
+  id             String    @id @default(cuid())
+  externalId     String?   @unique
+  machineId      String
+  type           String
+  severity       String    @default("WARNING")
+  title          String
+  message        String
+  dispenseId     String?
+  customerUserId String?
+  data           Json?
+  courtesyId     String?
+  resolvedAt     DateTime?
+  resolvedById   String?
+  resolvedByName String?
+  resolutionNote String?
+  createdAt      DateTime  @default(now())
+
+  @@index([resolvedAt, createdAt])
+  @@index([machineId, createdAt])
+}
+
+// Celulares/navegadores que aceptaron notificaciones del panel.
+model PushSubscription {
+  id           String    @id @default(cuid())
+  userId       String
+  endpoint     String    @unique
+  p256dh       String
+  auth         String
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+  lastSuccessAt DateTime?
+
+  @@index([userId])
+}
+
+// Claves que genera el propio servidor (p. ej. las de notificaciones push). Nadie las teclea.
+model AppSecret {
+  key       String   @id
+  value     String
+  createdAt DateTime @default(now())
+}
