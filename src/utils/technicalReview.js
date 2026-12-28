@@ -19,7 +19,7 @@ const TECH_FIELDS = [
   // Muestras: TDS (medidor de pluma, la foto muestra el número)
   { key: 'tdsIn', group: 'samples', test: 'TDS', point: 'Entrada', label: 'TDS de entrada (ppm)', type: 'number', max: 5000, photo: 'required', range: { max: 1000, unit: 'ppm' } },
   { key: 'tdsSoft', group: 'samples', test: 'TDS', point: 'Después del suavizador', label: 'TDS después del suavizador (ppm)', type: 'number', max: 5000, photo: 'required' },
-  { key: 'tdsOut', group: 'samples', test: 'TDS', point: 'Salida', label: 'TDS del producto (ppm)', type: 'number', max: 5000, photo: 'required', range: { max: 350, unit: 'ppm' } },
+  { key: 'tdsOut', group: 'samples', test: 'TDS', point: 'Salida', label: 'TDS del producto (ppm)', type: 'number', max: 5000, photo: 'required', range: { max: 350, unit: 'ppm' }, target: { min: 120, max: 200 } },
   // Dureza (kit de gotas: solo el número)
   { key: 'hardnessIn', group: 'samples', test: 'Dureza', point: 'Entrada', label: 'Dureza de entrada (mg/L)', type: 'number', max: 5000, photo: 'none', range: { max: 500, unit: 'mg/L' } },
   { key: 'hardnessOut', group: 'samples', test: 'Dureza', point: 'Después del suavizador', label: 'Dureza después del suavizador (mg/L)', type: 'number', max: 5000, photo: 'none', range: { max: 50, unit: 'mg/L' } },
@@ -115,8 +115,11 @@ function buildTechnicalReview(body) {
   if (extra.length > MAX_EXTRA_PHOTOS) throw fail(`Máximo ${MAX_EXTRA_PHOTOS} fotos extra`);
   if (!extra.every(validDataUrl)) throw fail('Alguna foto extra no es válida o es muy pesada');
 
-  const { tdsIn, tdsOut } = data;
-  data.rejectionPercent = tdsIn > 0 && tdsOut !== null ? Math.round((1 - tdsOut / tdsIn) * 1000) / 10 : null;
+
+  // La eficiencia de membrana ya no se calcula: con mezcla del suavizador para sabor, el TDS de salida no la refleja.
+  // En su lugar, el TDS del producto se compara contra el objetivo de sabor (aviso, no alarma de norma).
+  data.offTarget = TECH_FIELDS.filter((field) => field.target && typeof data[field.key] === 'number'
+    && !outOfRange(field, data[field.key]) && (data[field.key] < field.target.min || data[field.key] > field.target.max)).map((field) => field.key);
   data.outOfRange = TECH_FIELDS.filter((field) => outOfRange(field, data[field.key])).map((field) => field.key);
   data.photoFormat = 'BY_FIELD';
   data.formVersion = 2;

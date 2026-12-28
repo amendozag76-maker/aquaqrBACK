@@ -29,7 +29,8 @@ test('una revisión normal pide solo 10 fotos', () => {
   const photos = requiredPhotos(readings);
   assert.deepEqual(Object.keys(photos.byField).sort(), ['chlorineIn', 'chlorineSoft', 'freeChlorine', 'ph', 'tdsIn', 'tdsOut', 'tdsSoft', 'uvOn', 'softenerSalt', 'phIn'].sort());
   const { data } = buildTechnicalReview({ readings, photos });
-  assert.equal(data.rejectionPercent, 71.4);
+  assert.equal(data.rejectionPercent, undefined);
+  assert.ok(Array.isArray(data.offTarget));
   assert.deepEqual(data.outOfRange, []);
   assert.equal(data.formVersion, 2);
 });
@@ -82,4 +83,13 @@ test('confirma 5, 10 y 20 litros; ya no pide presión ni segundos', () => {
   const readings = fullReadings({ volume10Ok: undefined });
   assert.throws(() => buildTechnicalReview({ readings, photos: requiredPhotos(readings) }), /Falta capturar: ¿Salen 10 L reales\?/);
   assert.ok(!TECH_FIELDS.some((f) => f.key === 'pumpPressurePsi' || f.key === 'fillSeconds'));
+});
+
+test('TDS del producto fuera del objetivo de sabor es aviso, no fuera de norma', () => {
+  const readings = { ...fullReadings(), tdsOut: 46 };
+  const { data } = buildTechnicalReview({ readings, photos: requiredPhotos(readings) });
+  assert.deepEqual(data.offTarget, ['tdsOut']);
+  assert.ok(!data.outOfRange.includes('tdsOut'));
+  const ok = { ...fullReadings(), tdsOut: 150 };
+  assert.deepEqual(buildTechnicalReview({ readings: ok, photos: requiredPhotos(ok) }).data.offTarget, []);
 });
