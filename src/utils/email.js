@@ -32,7 +32,7 @@ const transporter = SMTP_HOST
     })
   : null;
 
-async function sendEmail({ to, subject, html, text }) {
+async function sendEmail({ to, subject, html, text, attachments }) {
   if (!transporter) {
     console.log('[email] Simulado (sin SMTP configurado):', {
       to,
@@ -47,6 +47,7 @@ async function sendEmail({ to, subject, html, text }) {
     subject,
     text,
     html,
+    ...(attachments?.length ? { attachments } : {}),
   });
 }
 

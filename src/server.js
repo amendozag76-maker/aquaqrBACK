@@ -129,3 +129,4 @@ require('./utils/maintenanceAlerts').startMaintenanceAlerts();
 
 // Cortes diarios del socio y resumen mensual
 require('./utils/settlementJobs').startSettlementJobs();
+require('./utils/backup').startBackupJob();
