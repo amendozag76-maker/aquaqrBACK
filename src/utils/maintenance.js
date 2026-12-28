@@ -67,6 +67,42 @@ function weeklySanitizationStatus(lastAt, weekdays, anchor, now = new Date()) {
   return { lastAt: lastAt || null, dueAt: mxDayStart(due), windowEndAt: mxDayStart(end), daysLate, weekdays };
 }
 
+// Revisión técnica en fechas fijas del mes ("15,L": el 15 y el último día), con margen de días antes y después.
+const TECH_WINDOW_DAYS = 2;
+const TECH_MIN_GAP_DAYS = 8; // una revisión cuenta para la fecha más cercana; la siguiente queda al menos 8 días después
+
+function parseMonthDays(value) {
+  const list = Array.isArray(value) ? value : String(value || '').split(',');
+  const out = new Set();
+  for (const item of list) {
+    const text = String(item).trim().toUpperCase();
+    if (text === 'L') out.add('L');
+    else if (/^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= 28) out.add(Number(text));
+  }
+  return [...out].sort((a, b) => (a === 'L' ? 32 : a) - (b === 'L' ? 32 : b));
+}
+
+function monthAnchors(year, month, days) {
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return days.map((day) => Date.UTC(year, month, day === 'L' ? last : day) / DAY_MS);
+}
+
+function technicalFixedStatus(lastAt, monthDays, anchor, now = new Date()) {
+  const base = lastAt || anchor || null;
+  if (!base) return { lastAt: null, dueAt: null, windowStartAt: null, windowEndAt: null, daysLate: null, monthDays };
+  const from = mxDayIndex(base) + (lastAt ? TECH_MIN_GAP_DAYS : 0);
+  const start = new Date(from * DAY_MS);
+  let due = null;
+  for (let k = 0; k < 3 && due === null; k += 1) {
+    const y = start.getUTCFullYear(), m = start.getUTCMonth() + k;
+    const candidates = monthAnchors(y, m, monthDays).filter((index) => index >= from);
+    if (candidates.length) due = candidates[0];
+  }
+  const raw = mxDayIndex(now) - due;
+  const daysLate = raw < -TECH_WINDOW_DAYS ? raw + TECH_WINDOW_DAYS : raw <= TECH_WINDOW_DAYS ? 0 : raw - TECH_WINDOW_DAYS;
+  return { lastAt: lastAt || null, dueAt: mxDayStart(due), windowStartAt: mxDayStart(due - TECH_WINDOW_DAYS), windowEndAt: mxDayStart(due + TECH_WINDOW_DAYS), daysLate, monthDays };
+}
+
 function sanitizationLevel(daysLate) {
   if (daysLate === null || daysLate === undefined || daysLate < 0) return LEVELS.OK;
   if (daysLate >= CRITICAL_AFTER_DAYS) return LEVELS.CRITICAL;
@@ -165,7 +201,9 @@ async function machineStatus(machine, client = prisma, now = new Date()) {
     machineId: machine.id,
     sanitizerUserId: config.sanitizerUserId || null,
     sanitization: { ...sanitization, level: levelName(level) },
-    technical: periodicStatus(lastTech?.performedAt, config.technicalIntervalDays, anchor, now),
+    technical: parseMonthDays(config.technicalMonthDays).length
+      ? technicalFixedStatus(lastTech?.performedAt, parseMonthDays(config.technicalMonthDays), anchor, now)
+      : periodicStatus(lastTech?.performedAt, config.technicalIntervalDays, anchor, now),
     lab: { ...periodicStatus(lastLab?.performedAt, config.labIntervalDays, anchor, now), result: lastLab?.labResult || null },
     uvInstalledAt: config.uvInstalledAt || null,
     lastTechnicalReadings: lastTech?.data || null,
@@ -182,6 +220,6 @@ function canSanitize({ principal, machine, config }) {
 
 module.exports = {
   KINDS, LEVELS, LAB_VALID_DAYS, SANITIZATION_ITEMS, DEFAULTS,
-  periodicStatus, weeklySanitizationStatus, parseWeekdays, sanitizationLevel, levelName, isVerified, daysBetween,
+  periodicStatus, weeklySanitizationStatus, parseWeekdays, technicalFixedStatus, parseMonthDays, sanitizationLevel, levelName, isVerified, daysBetween,
   buildSanitization, buildTechnical, buildLab, getConfig, machineStatus, canSanitize, fail,
 };
