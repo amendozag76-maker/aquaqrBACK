@@ -346,6 +346,8 @@ model MachineMaintenance {
   // Días fijos de la limpieza semanal en hora de México (0 domingo … 6 sábado), p. ej. "3,4" = miércoles o jueves.
   sanitizationWeekdays      String?
   technicalIntervalDays     Int       @default(15)
+  // Fechas fijas de la revisión técnica cada mes, p. ej. "15,L" = el 15 y el último día (hora de México).
+  technicalMonthDays        String?
   labIntervalDays           Int       @default(30)
   uvInstalledAt             DateTime?
   alertCycleKey             String?

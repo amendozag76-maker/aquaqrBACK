@@ -191,12 +191,14 @@ router.put('/machines/:id/sanitizer', requireManagedMachine(), async (req, res) 
 // Días fijos de la limpieza semanal (socio de la máquina o administrador). weekdays: [] = cada 7 días.
 router.put('/machines/:id/schedule', requireManagedMachine(), async (req, res) => {
   try {
-    const { parseWeekdays } = require('../utils/maintenance');
-    const weekdays = parseWeekdays(req.body?.weekdays || []);
-    const value = weekdays.length ? weekdays.join(',') : null;
+    const { parseWeekdays, parseMonthDays } = require('../utils/maintenance');
+    const data = {};
+    let weekdays, technicalMonthDays;
+    if (req.body?.weekdays !== undefined) { weekdays = parseWeekdays(req.body.weekdays); data.sanitizationWeekdays = weekdays.length ? weekdays.join(',') : null; }
+    if (req.body?.technicalMonthDays !== undefined) { technicalMonthDays = parseMonthDays(req.body.technicalMonthDays); data.technicalMonthDays = technicalMonthDays.length ? technicalMonthDays.join(',') : null; }
     await prisma.machineMaintenance.upsert({ where: { machineId: req.managedMachine.id },
-      update: { sanitizationWeekdays: value }, create: { machineId: req.managedMachine.id, sanitizationWeekdays: value } });
-    return res.json({ ok: true, weekdays });
+      update: data, create: { machineId: req.managedMachine.id, ...data } });
+    return res.json({ ok: true, weekdays, technicalMonthDays });
   } catch (error) { return send(res, error, 'schedule'); }
 });
 
