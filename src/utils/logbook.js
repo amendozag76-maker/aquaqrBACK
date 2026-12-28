@@ -117,7 +117,7 @@ function describeRecord(record) {
     const actions = TECH_ACTIONS.filter((item) => item.test(data[item.key])).map((item) => item.label);
     const lines = [`Acciones: ${actions.length ? actions.join('; ') : 'Revisión sin cambios de consumibles'}`];
     const readings = [];
-    if (data.tdsIn != null || data.tdsOut != null) readings.push(`TDS entrada ${data.tdsIn ?? '—'}${data.tdsSoft != null ? ` / suavizador ${data.tdsSoft}` : ''} / producto ${data.tdsOut ?? '—'} ppm${data.rejectionPercent != null ? ` (rechazo ${data.rejectionPercent}%)` : ''}`);
+    if (data.tdsIn != null || data.tdsOut != null) readings.push(`TDS entrada ${data.tdsIn ?? '—'}${data.tdsSoft != null ? ` / suavizador ${data.tdsSoft}` : ''} / producto ${data.tdsOut ?? '—'} ppm`);
     if (data.hardnessIn != null || data.hardnessOut != null) readings.push(`dureza entrada ${data.hardnessIn ?? '—'} / suavizador ${data.hardnessOut ?? '—'} mg/L`);
     if (data.chlorineIn != null || data.chlorineSoft != null) readings.push(`cloro entrada ${data.chlorineIn ?? '—'} / suavizador ${data.chlorineSoft ?? '—'} mg/L${data.chlorineAddedMl != null ? ` (se agregaron ${data.chlorineAddedMl} ml)` : ''}`);
     if (data.freeChlorine != null) readings.push(`cloro libre producto ${data.freeChlorine} mg/L`);
