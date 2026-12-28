@@ -40,6 +40,33 @@ function periodicStatus(lastAt, intervalDays, anchor, now = new Date()) {
   return { lastAt: lastAt || null, dueAt, daysLate: daysBetween(dueAt, now) };
 }
 
+// Días fijos de limpieza (hora de México). El día 0 del calendario (1 ene 1970) fue jueves.
+const MX_OFFSET_MS = 6 * 60 * 60 * 1000;
+const MIN_GAP_DAYS = 5; // entre una limpieza y la siguiente, para que sea una por semana
+
+function mxDayIndex(date) { return Math.floor((new Date(date).getTime() - MX_OFFSET_MS) / DAY_MS); }
+function mxDayStart(index) { return new Date(index * DAY_MS + MX_OFFSET_MS); }
+function weekdayOf(index) { return (((index + 4) % 7) + 7) % 7; }
+
+function parseWeekdays(value) {
+  const list = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(list.map((item) => Number(item)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b);
+}
+
+// Con días fijos: toca el primer día permitido que caiga al menos 5 días después de la última limpieza,
+// y no cuenta como atrasada mientras dure ese bloque de días seguidos (miércoles o jueves).
+function weeklySanitizationStatus(lastAt, weekdays, anchor, now = new Date()) {
+  const base = lastAt || anchor || null;
+  if (!base) return { lastAt: null, dueAt: null, windowEndAt: null, daysLate: null, weekdays };
+  let due = mxDayIndex(base) + (lastAt ? MIN_GAP_DAYS : 0);
+  while (!weekdays.includes(weekdayOf(due))) due += 1;
+  let end = due;
+  while (weekdays.includes(weekdayOf(end + 1)) && end - due < 6) end += 1;
+  const raw = mxDayIndex(now) - due;
+  const daysLate = raw <= 0 ? raw : Math.max(0, raw - (end - due));
+  return { lastAt: lastAt || null, dueAt: mxDayStart(due), windowEndAt: mxDayStart(end), daysLate, weekdays };
+}
+
 function sanitizationLevel(daysLate) {
   if (daysLate === null || daysLate === undefined || daysLate < 0) return LEVELS.OK;
   if (daysLate >= CRITICAL_AFTER_DAYS) return LEVELS.CRITICAL;
@@ -129,7 +156,10 @@ async function machineStatus(machine, client = prisma, now = new Date()) {
   ]);
   // Una máquina sin registros empieza a contar desde que se configuró su mantenimiento.
   const anchor = config.createdAt || null;
-  const sanitization = periodicStatus(lastSan?.performedAt, config.sanitizationIntervalDays, anchor, now);
+  const weekdays = parseWeekdays(config.sanitizationWeekdays);
+  const sanitization = weekdays.length
+    ? weeklySanitizationStatus(lastSan?.performedAt, weekdays, anchor, now)
+    : { ...periodicStatus(lastSan?.performedAt, config.sanitizationIntervalDays, anchor, now), weekdays: [] };
   const level = sanitizationLevel(sanitization.daysLate);
   return {
     machineId: machine.id,
@@ -152,6 +182,6 @@ function canSanitize({ principal, machine, config }) {
 
 module.exports = {
   KINDS, LEVELS, LAB_VALID_DAYS, SANITIZATION_ITEMS, DEFAULTS,
-  periodicStatus, sanitizationLevel, levelName, isVerified, daysBetween,
+  periodicStatus, weeklySanitizationStatus, parseWeekdays, sanitizationLevel, levelName, isVerified, daysBetween,
   buildSanitization, buildTechnical, buildLab, getConfig, machineStatus, canSanitize, fail,
 };

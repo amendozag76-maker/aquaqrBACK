@@ -343,6 +343,8 @@ model MachineMaintenance {
   machineId                 String    @id
   sanitizerUserId           String?
   sanitizationIntervalDays  Int       @default(7)
+  // Días fijos de la limpieza semanal en hora de México (0 domingo … 6 sábado), p. ej. "3,4" = miércoles o jueves.
+  sanitizationWeekdays      String?
   technicalIntervalDays     Int       @default(15)
   labIntervalDays           Int       @default(30)
   uvInstalledAt             DateTime?
