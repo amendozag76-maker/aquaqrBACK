@@ -2,12 +2,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const zlib = require('zlib');
 
-test('semana ISO en hora de México', () => {
-  const { weekKey } = require('../src/utils/backup');
-  assert.equal(weekKey(new Date('2026-12-28T17:00:00Z')), '2026-W53');
-  assert.equal(weekKey(new Date('2027-01-04T07:00:00Z')), '2027-W01');
-  // Domingo 3 ene 2027 a las 11 pm en México sigue siendo la semana anterior.
-  assert.equal(weekKey(new Date('2027-01-04T05:00:00Z')), '2026-W53');
+test('día y hora en México', () => {
+  const { mxDay, mxHour } = require('../src/utils/backup');
+  assert.equal(mxDay(new Date('2026-12-29T05:30:00Z')), '2026-12-28');
+  assert.equal(mxHour(new Date('2026-12-29T09:15:00Z')), 3);
+});
+
+test('no manda antes de las 3 a.m. ni dos veces el mismo día', async () => {
+  const { sendDailyBackup } = require('../src/utils/backup');
+  const early = await sendDailyBackup(new Date('2026-12-29T07:00:00Z'), {}, {});
+  assert.equal(early.skipped, true);
+  const fake = { appSecret: { findUnique: async () => ({ value: '2026-12-29' }) } };
+  const again = await sendDailyBackup(new Date('2026-12-29T10:00:00Z'), {}, fake);
+  assert.deepEqual(again, { skipped: true, day: '2026-12-29' });
 });
 
 test('exporta todas las tablas menos las claves del servidor', async () => {
