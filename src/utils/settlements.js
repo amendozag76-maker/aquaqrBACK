@@ -17,7 +17,8 @@ const TZ_OFFSET = '-06:00';
 const GARRAFON_LITERS = 20;
 const RULE_TYPES = { TIERED_MONTHLY: 'TIERED_MONTHLY', PERCENT_PLUS_IVA: 'PERCENT_PLUS_IVA', EVA_FEE: 'EVA_FEE' };
 const KINDS = { DAILY: 'DAILY', MONTHLY_DIFF: 'MONTHLY_DIFF', REIMBURSEMENT: 'REIMBURSEMENT' };
-const STATUS = { PENDING: 'PENDING', PAID: 'PAID' };
+// PAID_NO_IVA: se pagó la parte del socio sin IVA; el IVA queda pendiente hasta que el socio facture.
+const STATUS = { PENDING: 'PENDING', PAID: 'PAID', PAID_NO_IVA: 'PAID_NO_IVA' };
 const DEFAULT_TIERS = [{ upTo: 300, pct: 20 }, { upTo: 400, pct: 22 }, { pct: 25 }];
 const MAX_LOOKBACK_DAYS = 62;
 
@@ -262,7 +263,9 @@ function buildSummary(settlements, rules = {}, reimbursements = [], courtesies =
   totals.reimbursementCents = reimbursementTotal(reimbursements);
   totals.courtesyCents = Math.max(0, Math.round(Number(courtesies?.deductionCents) || 0));
   totals.dueCents = totals.payableCents - totals.rentCents + totals.reimbursementCents - totals.courtesyCents;
-  totals.paidCents = settlements.filter((item) => item.status === STATUS.PAID).reduce((sum, item) => sum + item.payableCents, 0);
+  totals.paidCents = settlements.reduce((sum, item) => sum + (item.status === STATUS.PAID ? item.payableCents
+    : item.status === STATUS.PAID_NO_IVA ? item.payableCents - (item.ivaCents || 0) : 0), 0);
+  totals.ivaPendingCents = settlements.filter((item) => item.status === STATUS.PAID_NO_IVA).reduce((sum, item) => sum + (item.ivaCents || 0), 0);
   totals.pendingCents = totals.dueCents - totals.paidCents;
   return { machines, totals, courtesies: courtesies || null };
 }
@@ -330,7 +333,7 @@ async function saveReimbursements(partnerId, month, machineId, items, client = p
   });
   const amount = reimbursementTotal(reimbursements);
   const existing = await client.partnerSettlement.findFirst({ where: { machineId, kind: KINDS.REIMBURSEMENT, day: last } });
-  if (existing?.status === STATUS.PAID) throw fail('El reembolso de este mes ya está pagado; deshaz el pago para cambiarlo', 409);
+  if (existing?.status === STATUS.PAID || existing?.status === STATUS.PAID_NO_IVA) throw fail('El reembolso de este mes ya está pagado; deshaz el pago para cambiarlo', 409);
   const rule = await client.partnerSettlementRule.findUnique({ where: { machineId } }).catch(() => null);
   const dueDay = addDays(last, normalizeRule(rule || {}).monthlyDiffDays);
   if (existing && amount <= 0) await client.partnerSettlement.delete({ where: { id: existing.id } });
