@@ -44,7 +44,7 @@ function validReceipt(receipt) {
 router.get('/', requireManagement, async (req, res) => {
   try {
     const where = { ...scopeFor(req.management) };
-    if (req.query.status === STATUS.PENDING || req.query.status === STATUS.PAID) where.status = req.query.status;
+    if ([STATUS.PENDING, STATUS.PAID, STATUS.PAID_NO_IVA].includes(req.query.status)) where.status = req.query.status;
     if (isMonth(req.query.month)) where.day = { gte: `${req.query.month}-01`, lte: `${req.query.month}-31` };
     if (req.management.role === 'ADMIN' && req.query.partnerId) where.partnerId = String(req.query.partnerId);
     const items = await prisma.partnerSettlement.findMany({ where, select: LIST_FIELDS, orderBy: [{ day: 'desc' }], take: 400 });
@@ -58,7 +58,7 @@ router.get('/', requireManagement, async (req, res) => {
     const partnerMap = Object.fromEntries(partners.map((item) => [item.id, item]));
     const today = mxDay();
     const rows = items.map((item) => ({
-      ...item, hasReceipt: item.status === STATUS.PAID, overdue: item.status === STATUS.PENDING && item.dueDay < today,
+      ...item, hasReceipt: item.status === STATUS.PAID || item.status === STATUS.PAID_NO_IVA, overdue: item.status === STATUS.PENDING && item.dueDay < today,
       machine: machineMap[item.machineId] || { id: item.machineId }, partner: partnerMap[item.partnerId] || null,
     })).sort((a, b) => (a.status === b.status ? 0 : a.status === STATUS.PENDING ? -1 : 1) || (a.status === STATUS.PENDING ? a.day.localeCompare(b.day) : 0));
     const pending = rows.filter((item) => item.status === STATUS.PENDING);
@@ -67,6 +67,8 @@ router.get('/', requireManagement, async (req, res) => {
       items: rows, today,
       pendingCents: pending.reduce((sum, item) => sum + item.payableCents, 0),
       pendingCount: pending.length, overdueCount: pending.filter((item) => item.overdue).length,
+      ivaPendingCents: rows.filter((item) => item.status === STATUS.PAID_NO_IVA).reduce((sum, item) => sum + (item.ivaCents || 0), 0),
+      ivaPendingCount: rows.filter((item) => item.status === STATUS.PAID_NO_IVA).length,
     });
   } catch (error) { return send(res, error, 'list'); }
 });
@@ -89,10 +91,17 @@ router.post('/:id/pay', requireAdministrator, async (req, res) => {
     const receipt = validReceipt(req.body?.receipt);
     const reference = req.body?.reference ? String(req.body.reference).trim().slice(0, 80) : null;
     const paidAt = req.body?.paidAt && !Number.isNaN(new Date(req.body.paidAt).getTime()) ? new Date(req.body.paidAt) : new Date();
-    const updated = await prisma.partnerSettlement.update({
-      where: { id: item.id }, select: LIST_FIELDS,
-      data: { status: STATUS.PAID, paidAt, paidById: req.management.userId, reference, receipt },
-    });
+    let data;
+    if (item.status === STATUS.PAID_NO_IVA) {
+      // Pago del IVA que quedó pendiente (el socio ya facturó). Se conserva el comprobante del primer pago.
+      const first = item.receipt && typeof item.receipt === 'object' ? item.receipt : {};
+      data = { status: STATUS.PAID, receipt: { ...first, iva: { ...receipt, paidAt: paidAt.toISOString(), reference } },
+        reference: [item.reference, reference && `IVA ${reference}`].filter(Boolean).join(' · ').slice(0, 80) || null };
+    } else {
+      const withoutIva = req.body?.withoutIva === true && (item.ivaCents || 0) > 0;
+      data = { status: withoutIva ? STATUS.PAID_NO_IVA : STATUS.PAID, paidAt, paidById: req.management.userId, reference, receipt };
+    }
+    const updated = await prisma.partnerSettlement.update({ where: { id: item.id }, select: LIST_FIELDS, data });
     return res.json({ item: { ...updated, hasReceipt: true } });
   } catch (error) { return send(res, error, 'pay'); }
 });
