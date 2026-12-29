@@ -154,12 +154,22 @@ async function loadDashboard(machineId, monthInput, client = prisma) {
   ]);
   // Los despachos de cortesía no son venta ni clientes del mes.
   const courtesyIds = await require('./courtesies').courtesyDispenseIds(allDispenses.map((item) => item.id), client);
-  const dispenses = allDispenses.filter((item) => !courtesyIds.has(item.id));
+  const testIds = await require('./courtesies').testDispenseIds(allDispenses, client);
+  const dispenses = allDispenses.filter((item) => !courtesyIds.has(item.id) && !testIds.has(item.id));
+  // Lo que no cuenta, aparte, para que no se mezcle con la venta del mes.
+  const { first: mFirst, last: mLast } = monthBounds(month);
+  const inMonth = (item) => { const d = mxDay(new Date(item.createdAt)); return d >= mFirst && d <= mLast; };
+  const pack = (list) => ({ purchases: list.length, garrafones: Math.round(list.reduce((s, i) => s + (Number(i.liters) || 0), 0) / GARRAFON_LITERS * 10) / 10,
+    salesCents: list.reduce((s, i) => s + (Number(i.totalCents) || 0), 0) });
+  const excluded = {
+    courtesies: pack(allDispenses.filter((i) => courtesyIds.has(i.id) && inMonth(i))),
+    tests: pack(allDispenses.filter((i) => testIds.has(i.id) && !courtesyIds.has(i.id) && inMonth(i))),
+  };
   const userIds = [...new Set(dispenses.map((item) => item.userId))];
   const firsts = userIds.length ? await client.dispense.groupBy({ by: ['userId'], where: { machineId, status: 'COMPLETED', userId: { in: userIds } },
     _min: { createdAt: true } }) : [];
   const firstPurchase = new Map(firsts.map((item) => [item.userId, item._min.createdAt]));
-  return buildDashboard({ dispenses, rule, month, today, firstPurchase });
+  return { ...buildDashboard({ dispenses, rule, month, today, firstPurchase }), excluded };
 }
 
 module.exports = { buildDashboard, loadDashboard, earnings, shiftMonth, mxHour };
