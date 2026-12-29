@@ -95,4 +95,43 @@ async function updateAlert(principal, id, body = {}, client = prisma) {
   return (await withCustomers([updated], client))[0];
 }
 
-module.exports = { raiseLowFlow, lowFlowText, listAlerts, openCount, updateAlert, notify };
+// Arranque trabado: se mandó iniciar y la máquina no soltó agua. action: 'RESET' (se reinició sola) o 'GAVE_UP'.
+function stuckStartText({ machineName, machineId, customer, action, count, seconds }) {
+  const who = customer?.name || customer?.email || 'Un cliente';
+  const name = machineName || machineId;
+  if (action === 'GAVE_UP') {
+    return { title: `Máquina trabada en ${name}`,
+      message: `${who} intentó llenar y la máquina no arrancó. Ya van ${count} veces seguidas, así que dejé de reiniciarla sola: revísala con Germán. No se le cobró al cliente.` };
+  }
+  return { title: `Reinicio automático en ${name}`,
+    message: `${who} tocó iniciar y la máquina no soltó agua en ${seconds} s. Se reinició sola y no se le cobró; puede volver a intentar.${count > 1 ? ` Es el reinicio ${count} seguido.` : ''}` };
+}
+
+async function raiseStuckStart(txId, { action, count, seconds }, client = prisma) {
+  const externalId = `STUCK_START:${txId}`;
+  const existing = await client.machineAlert.findUnique({ where: { externalId } });
+  if (existing) return { alert: existing, created: false };
+  const dispense = await client.dispense.findUnique({ where: { id: txId }, select: { id: true, userId: true, machineId: true, liters: true, createdAt: true } });
+  const machineId = dispense?.machineId || 'SIN-MAQUINA';
+  const [machine, customer] = await Promise.all([
+    client.machine.findUnique({ where: { id: machineId }, select: { name: true } }).catch(() => null),
+    dispense?.userId ? client.user.findUnique({ where: { id: dispense.userId }, select: { id: true, name: true, email: true, phone: true } }) : null,
+  ]);
+  const { title, message } = stuckStartText({ machineName: machine?.name, machineId, customer, action, count, seconds });
+  let alert;
+  try {
+    alert = await client.machineAlert.create({ data: {
+      externalId, machineId, type: action === 'GAVE_UP' ? 'STUCK_MACHINE' : 'AUTO_RESET', severity: action === 'GAVE_UP' ? 'CRITICAL' : 'WARNING',
+      title, message, dispenseId: dispense?.id || txId, customerUserId: dispense?.userId || null,
+      data: { action, count, seconds, liters: dispense?.liters ?? null, dispenseStartedAt: dispense?.createdAt || null },
+    } });
+  } catch (error) {
+    const again = await client.machineAlert.findUnique({ where: { externalId } });
+    if (again) return { alert: again, created: false };
+    throw error;
+  }
+  notify(alert, client).catch((error) => console.error('[alerts] Error avisando alerta', error));
+  return { alert, created: true };
+}
+
+module.exports = { raiseStuckStart, stuckStartText, raiseLowFlow, lowFlowText, listAlerts, openCount, updateAlert, notify };

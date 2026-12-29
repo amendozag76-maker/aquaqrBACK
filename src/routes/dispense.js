@@ -1418,6 +1418,8 @@ router.post('/', requireAuth, async (req, res) => {
       selectedLiters: ltrs,
     });
 
+    scheduleStartWatchdog({ txId: dispense.id, userId, machineId: safeMachineId, hardwareId: commandHardwareId });
+
     return res.json({
       ok: true,
       status: 'STARTED',
@@ -1684,6 +1686,54 @@ router.post('/config/pulses', requireManagedMachine('body', 'machineId', true), 
 /* ----------------------------------------------------------------------------- */
 /* GET /api/dispense/active                                                      */
 /* ----------------------------------------------------------------------------- */
+
+/* ----------------------------------------------------------------------------- */
+/* Arranque trabado: reinicio automático                                         */
+/* ----------------------------------------------------------------------------- */
+const startWatchdog = require('../utils/startWatchdog');
+const autoResetTx = new Map(); // txId -> { action, at } para que la app explique qué pasó
+
+function scheduleStartWatchdog({ txId, userId, machineId, hardwareId }) {
+  const timer = setTimeout(() => {
+    checkStartWatchdog({ txId, userId, machineId, hardwareId })
+      .catch((error) => console.error('[Dispense] Error vigilando arranque', txId, error?.message || error));
+  }, startWatchdog.CHECK_SECONDS * 1000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
+async function checkStartWatchdog({ txId, userId, machineId, hardwareId }) {
+  if (cancelInFlight.has(txId)) return;
+  const dispense = await prisma.dispense.findUnique({ where: { id: txId } });
+  if (!dispense || dispense.status !== 'STARTED') return;
+  const measurement = dispenseMeter.measureDispense(txId);
+  const frame = latestMonitorFrameForHardware(hardwareId);
+  const fresh = frame && Date.now() - frame.receivedAt <= 15000;
+  const telemetry = fresh ? parseMonitorTelemetry(frame.response) : null;
+  if (startWatchdog.started(measurement, telemetry)) { startWatchdog.onStarted(hardwareId); return; }
+
+  const { action, count } = startWatchdog.onStuck(hardwareId);
+  console.log(`[Dispense] Arranque trabado ${txId} (máquina ${hardwareId}): ${action === 'RESET' ? 'reinicio automático' : 'sin reinicio, ya van ' + count}`);
+  cancelInFlight.add(txId);
+  try {
+    const safePulsesPerLiter = await savedPulsesPerLiter(hardwareId, machineId);
+    if (action === 'RESET') {
+      // Igual que el reinicio manual: primero apagar válvulas, luego reiniciar.
+      for (const command of [DEMO_ACTION_TO_COMMAND.apagar_valvulas_forzado, DEMO_ACTION_TO_COMMAND.reiniciar_sistema]) {
+        try { assertWaterserverAccepted(await enqueueControlCommand(buildControlCommandLine(command, safePulsesPerLiter, hardwareId))); }
+        catch (error) { console.error(`[Dispense] Reinicio automático: comando ${command} no aceptado`, error?.message || error); }
+      }
+    }
+    await cancelStartedDispense(dispense, action === 'RESET' ? 'auto-reset' : 'stuck-start', measurement);
+    await releaseMachineLock(machineId, userId).catch(() => {});
+    autoResetTx.set(txId, { action, at: Date.now() });
+    if (autoResetTx.size > 200) autoResetTx.delete(autoResetTx.keys().next().value);
+  } finally {
+    cancelInFlight.delete(txId);
+  }
+  require('../utils/machineAlerts').raiseStuckStart(txId, { action, count, seconds: startWatchdog.CHECK_SECONDS })
+    .catch((error) => console.error('[alerts] Error con alerta de arranque trabado', error?.message || error));
+}
+
 router.get('/active', requireAuth, async (req, res) => {
   try {
     const { userId } = req.auth;
@@ -1697,7 +1747,9 @@ router.get('/active', requireAuth, async (req, res) => {
     });
 
     if (!lock) {
-      return res.json({ ok: true, active: false });
+      const queried = String(req.query.txId || '');
+      const auto = queried ? autoResetTx.get(queried) : null;
+      return res.json({ ok: true, active: false, ...(auto ? { txId: queried, autoReset: auto.action } : {}) });
     }
 
     const telemetryFrame = latestMonitorFrameForHardware(lock.hardwareId);
