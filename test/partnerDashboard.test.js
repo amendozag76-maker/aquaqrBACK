@@ -54,3 +54,19 @@ test('mes cerrado compara mes completo', () => {
   assert.equal(d.previous.purchases, 1);
   assert.equal(d.changes.salesCents, 0);
 });
+
+test('ventas por día separan lo gratis (saldo de regalo) de lo pagado', () => {
+  const dispenses = [
+    at('2026-12-28', 10, { promoFundedCents: 1800 }),          // primer garrafón gratis
+    at('2026-12-28', 11),                                       // pagado
+    at('2026-12-28', 12, { liters: 10, totalCents: 900, promoFundedCents: 450 }), // mitad bono
+  ];
+  const d = D.buildDashboard({ dispenses, rule: LUIS, month: '2026-12', today: '2026-12-28' });
+  const day = d.daily.find((x) => x.day === '2026-12-28');
+  assert.equal(day.garrafones, 2.5);
+  assert.equal(day.freeGarrafones, 1.3);
+  assert.equal(day.paidGarrafones, 1.2);
+  assert.equal(day.promoCents, 2250);
+  assert.equal(day.paidCents, 2250);
+  assert.equal(day.freePurchases, 1);
+});

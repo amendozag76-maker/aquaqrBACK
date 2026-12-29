@@ -74,8 +74,22 @@ function buildDashboard({ dispenses, rule, month, today = mxDay(), firstPurchase
   const daily = Array.from({ length: daysIn(month) }, (_, index) => {
     const day = `${month}-${String(index + 1).padStart(2, '0')}`;
     const rows = ofMonth.filter((item) => item.day === day);
-    return { day, garrafones: Math.round(rows.reduce((sum, item) => sum + item.liters, 0) / GARRAFON_LITERS * 10) / 10,
-      salesCents: rows.reduce((sum, item) => sum + item.totalCents, 0), purchases: rows.length, future: inProgress && day > today };
+    // Parte gratis = lo pagado con saldo de regalo (primer garrafón, bonos); el resto es venta con ganancia.
+    let freeLiters = 0, promoCents = 0;
+    for (const item of rows) {
+      const total = Number(item.totalCents) || 0;
+      const promo = Math.min(total, Math.max(0, Number(item.promoFundedCents) || 0));
+      promoCents += promo;
+      freeLiters += total > 0 ? (Number(item.liters) || 0) * promo / total : 0;
+    }
+    const liters = rows.reduce((sum, item) => sum + (Number(item.liters) || 0), 0);
+    const salesCents = rows.reduce((sum, item) => sum + item.totalCents, 0);
+    const garrafones = Math.round(liters / GARRAFON_LITERS * 10) / 10;
+    const freeGarrafones = Math.round(freeLiters / GARRAFON_LITERS * 10) / 10;
+    return { day, garrafones, salesCents, purchases: rows.length, future: inProgress && day > today,
+      freeGarrafones, paidGarrafones: Math.round((garrafones - freeGarrafones) * 10) / 10,
+      promoCents, paidCents: salesCents - promoCents,
+      freePurchases: rows.filter((item) => Number(item.totalCents) > 0 && Number(item.promoFundedCents) >= Number(item.totalCents)).length };
   });
   const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, garrafones: 0, purchases: 0 }));
   for (const item of ofMonth) { const slot = hours[mxHour(item.createdAt)]; slot.purchases += 1; slot.garrafones += item.liters / GARRAFON_LITERS; }
