@@ -58,8 +58,12 @@ async function channelStats({ month, machineIds = null }, client = db()) {
   const { start, end } = monthRange(month);
   const rows = await client.dispense.findMany({
     where: { status: 'COMPLETED', createdAt: { gte: start, lt: end }, ...(machineIds ? { machineId: { in: machineIds } } : {}) },
-    select: { machineId: true, channel: true, liters: true, totalCents: true, userId: true },
+    select: { id: true, machineId: true, channel: true, liters: true, totalCents: true, userId: true },
   });
+  // Sin cortesías ni pruebas del equipo Agua/24: solo venta real.
+  const C = require('./courtesies');
+  const skip = new Set([...(await C.courtesyDispenseIds(rows.map((r) => r.id), client)), ...(await C.testDispenseIds(rows, client))]);
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (skip.has(rows[i].id)) rows.splice(i, 1);
   const byMachine = new Map();
   for (const row of rows) {
     const key = row.machineId || 'SIN-MAQUINA';

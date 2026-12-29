@@ -136,11 +136,13 @@ async function salesForDay(machineId, day, excludePromotionFunded = true, client
   const { start, end } = dayRange(day);
   const dispenses = await client.dispense.findMany({
     where: { machineId, status: 'COMPLETED', createdAt: { gte: start, lt: end } },
-    select: { id: true, totalCents: true, liters: true, promoFundedCents: true },
+    select: { id: true, userId: true, totalCents: true, liters: true, promoFundedCents: true },
   });
-  // Los despachos de cortesía no son venta.
-  const courtesyIds = await require('./courtesies').courtesyDispenseIds(dispenses.map((item) => item.id), client);
-  return salesFromDispenses(dispenses.filter((item) => !courtesyIds.has(item.id)), excludePromotionFunded);
+  // Los despachos de cortesía y las pruebas del equipo Agua/24 no son venta.
+  const C = require('./courtesies');
+  const courtesyIds = await C.courtesyDispenseIds(dispenses.map((item) => item.id), client);
+  const testIds = await C.testDispenseIds(dispenses, client);
+  return salesFromDispenses(dispenses.filter((item) => !courtesyIds.has(item.id) && !testIds.has(item.id)), excludePromotionFunded);
 }
 
 // Crea los cortes diarios que falten de días ya cerrados (idempotente). Solo guarda días con ventas.

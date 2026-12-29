@@ -74,8 +74,22 @@ function buildDashboard({ dispenses, rule, month, today = mxDay(), firstPurchase
   const daily = Array.from({ length: daysIn(month) }, (_, index) => {
     const day = `${month}-${String(index + 1).padStart(2, '0')}`;
     const rows = ofMonth.filter((item) => item.day === day);
-    return { day, garrafones: Math.round(rows.reduce((sum, item) => sum + item.liters, 0) / GARRAFON_LITERS * 10) / 10,
-      salesCents: rows.reduce((sum, item) => sum + item.totalCents, 0), purchases: rows.length, future: inProgress && day > today };
+    // Parte gratis = lo pagado con saldo de regalo (primer garrafón, bonos); el resto es venta con ganancia.
+    let freeLiters = 0, promoCents = 0;
+    for (const item of rows) {
+      const total = Number(item.totalCents) || 0;
+      const promo = Math.min(total, Math.max(0, Number(item.promoFundedCents) || 0));
+      promoCents += promo;
+      freeLiters += total > 0 ? (Number(item.liters) || 0) * promo / total : 0;
+    }
+    const liters = rows.reduce((sum, item) => sum + (Number(item.liters) || 0), 0);
+    const salesCents = rows.reduce((sum, item) => sum + item.totalCents, 0);
+    const garrafones = Math.round(liters / GARRAFON_LITERS * 10) / 10;
+    const freeGarrafones = Math.round(freeLiters / GARRAFON_LITERS * 10) / 10;
+    return { day, garrafones, salesCents, purchases: rows.length, future: inProgress && day > today,
+      freeGarrafones, paidGarrafones: Math.round((garrafones - freeGarrafones) * 10) / 10,
+      promoCents, paidCents: salesCents - promoCents,
+      freePurchases: rows.filter((item) => Number(item.totalCents) > 0 && Number(item.promoFundedCents) >= Number(item.totalCents)).length };
   });
   const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, garrafones: 0, purchases: 0 }));
   for (const item of ofMonth) { const slot = hours[mxHour(item.createdAt)]; slot.purchases += 1; slot.garrafones += item.liters / GARRAFON_LITERS; }
@@ -140,12 +154,22 @@ async function loadDashboard(machineId, monthInput, client = prisma) {
   ]);
   // Los despachos de cortesía no son venta ni clientes del mes.
   const courtesyIds = await require('./courtesies').courtesyDispenseIds(allDispenses.map((item) => item.id), client);
-  const dispenses = allDispenses.filter((item) => !courtesyIds.has(item.id));
+  const testIds = await require('./courtesies').testDispenseIds(allDispenses, client);
+  const dispenses = allDispenses.filter((item) => !courtesyIds.has(item.id) && !testIds.has(item.id));
+  // Lo que no cuenta, aparte, para que no se mezcle con la venta del mes.
+  const { first: mFirst, last: mLast } = monthBounds(month);
+  const inMonth = (item) => { const d = mxDay(new Date(item.createdAt)); return d >= mFirst && d <= mLast; };
+  const pack = (list) => ({ purchases: list.length, garrafones: Math.round(list.reduce((s, i) => s + (Number(i.liters) || 0), 0) / GARRAFON_LITERS * 10) / 10,
+    salesCents: list.reduce((s, i) => s + (Number(i.totalCents) || 0), 0) });
+  const excluded = {
+    courtesies: pack(allDispenses.filter((i) => courtesyIds.has(i.id) && inMonth(i))),
+    tests: pack(allDispenses.filter((i) => testIds.has(i.id) && !courtesyIds.has(i.id) && inMonth(i))),
+  };
   const userIds = [...new Set(dispenses.map((item) => item.userId))];
   const firsts = userIds.length ? await client.dispense.groupBy({ by: ['userId'], where: { machineId, status: 'COMPLETED', userId: { in: userIds } },
     _min: { createdAt: true } }) : [];
   const firstPurchase = new Map(firsts.map((item) => [item.userId, item._min.createdAt]));
-  return buildDashboard({ dispenses, rule, month, today, firstPurchase });
+  return { ...buildDashboard({ dispenses, rule, month, today, firstPurchase }), excluded };
 }
 
 module.exports = { buildDashboard, loadDashboard, earnings, shiftMonth, mxHour };

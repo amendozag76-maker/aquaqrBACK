@@ -250,7 +250,18 @@ async function courtesyDispenseIds(dispenseIds, client = prisma) {
   return new Set(rows.map((row) => row.dispenseId));
 }
 
+// Despachos de prueba: los que hace el equipo Agua/24 (usuarios ADMIN) no son venta ni cuentan para el socio.
+async function testDispenseIds(dispenses, client = prisma) {
+  const userIds = [...new Set(dispenses.map((item) => item.userId).filter(Boolean))];
+  if (!userIds.length || !client.user) return new Set();
+  const admins = await client.user.findMany({ where: { id: { in: userIds }, role: 'ADMIN' }, select: { id: true } }).catch(() => []);
+  const bootstrap = String(process.env.ADMIN_CLERK_USER_IDS || '').split(',').map((id) => id.trim()).filter(Boolean);
+  const testers = new Set([...admins.map((u) => u.id), ...bootstrap]);
+  return new Set(dispenses.filter((item) => testers.has(item.userId)).map((item) => item.id));
+}
+
 module.exports = {
+  testDispenseIds,
   TYPES, STATUS, BEARERS, DISPENSE_LITERS, MAX_GARRAFONES_CREDIT, REASON_MIN, DISPENSE_TTL_MS,
   fail, costBearerFor, validReason, validLiters, validCreditCents, machinePrices, creditOptionsFor, creditBaseMachine, cleanPhone, monthRange, effectiveLiters, courtesyTotals,
   withDispenses, createDispenseCourtesy, cancelDispenseCourtesy, pendingDispenseCourtesy, markDispenseCourtesyUsed,
