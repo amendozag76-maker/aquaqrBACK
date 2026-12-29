@@ -1379,6 +1379,16 @@ router.post('/', requireAuth, async (req, res) => {
     const safePulsesPerLiter = await savedPulsesPerLiter(hardwareId, machineId);
     // Lectura del contador de pulsos antes de arrancar: sirve para medir lo despachado si se cancela.
     const startReading = dispenseMeter.latestReading(commandHardwareId);
+    // La tarjeta cancela sola el proceso tras ~90 s sin actividad y regresa al inicio (etapa 00).
+    // Si ya está ahí, no se manda iniciar: el cliente debe empezar de nuevo desde el inicio.
+    const idleFrame = latestMonitorFrameForHardware(commandHardwareId);
+    if (idleFrame && Date.now() - idleFrame.receivedAt <= 5000) {
+      const idleTelemetry = parseMonitorTelemetry(idleFrame.response);
+      if (idleTelemetry?.currentStageCode === '00' && !idleTelemetry.pumpOn && !idleTelemetry.fillValveOn) {
+        console.log(`[Dispense] Inicio rechazado: la máquina ${commandHardwareId} ya regresó al inicio`);
+        return res.status(409).json({ error: 'MACHINE_IDLE', message: 'La máquina regresó al inicio por inactividad. Vuelve a empezar.' });
+      }
+    }
     const commandOut = await enqueueControlCommand(buildControlCommandLine(
       DEMO_ACTION_TO_COMMAND.inicio_dispensado,
       safePulsesPerLiter,
