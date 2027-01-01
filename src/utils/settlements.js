@@ -390,6 +390,12 @@ function groupWeeks(rows, today = mxDay()) {
     week.liters = Math.round(week.liters * 100) / 100;
     week.countedLiters = Math.round(week.countedLiters * 100) / 100;
     week.pendingIvaCents = week.days.filter((d) => d.status === STATUS.PAID_NO_IVA).reduce((sum, d) => sum + (d.ivaCents || 0), 0);
+    // Lo que falta por pagar de la semana (si se pagó antes de cerrar y luego entraron más ventas).
+    const unpaid = week.days.filter((d) => d.status === STATUS.PENDING);
+    week.dueShareCents = unpaid.reduce((sum, d) => sum + (d.shareCents || 0), 0);
+    week.dueIvaCents = unpaid.reduce((sum, d) => sum + (d.ivaCents || 0), 0);
+    week.duePayableCents = unpaid.reduce((sum, d) => sum + (d.payableCents || 0), 0);
+    week.partlyPaid = unpaid.length > 0 && unpaid.length < week.days.length;
     week.inProgress = week.weekEnd >= today;
     week.overdue = week.status === STATUS.PENDING && week.dueDay < today;
     week.hasReceipt = week.status !== STATUS.PENDING;
