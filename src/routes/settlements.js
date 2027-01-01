@@ -4,7 +4,7 @@ const express = require('express');
 const { prisma } = require('../db');
 const { requireManagement, requireAdministrator, normalizeMachineId } = require('../utils/managementAccess');
 const {
-  RULE_TYPES, STATUS, fail, isDay, isMonth, mxDay, normalizeRule, generateSettlements, generateMonthlyDiffs, monthlySummary,
+  RULE_TYPES, STATUS, fail, groupWeeks, weekStart, addDays, isDay, isMonth, mxDay, normalizeRule, generateSettlements, generateMonthlyDiffs, monthlySummary,
   saveReimbursements, previousMonth,
 } = require('../utils/settlements');
 const { sendMonthlySummaries } = require('../utils/settlementJobs');
@@ -62,9 +62,15 @@ router.get('/', requireManagement, async (req, res) => {
       machine: machineMap[item.machineId] || { id: item.machineId }, partner: partnerMap[item.partnerId] || null,
     })).sort((a, b) => (a.status === b.status ? 0 : a.status === STATUS.PENDING ? -1 : 1) || (a.status === STATUS.PENDING ? a.day.localeCompare(b.day) : 0));
     const pending = rows.filter((item) => item.status === STATUS.PENDING);
+    // Pago semanal: los días se agrupan por semana (sábado a viernes); los demás cortes van aparte.
+    const weeks = groupWeeks(rows, today);
+    const others = rows.filter((item) => (item.kind || 'DAILY') !== 'DAILY');
+    const payable = [...weeks, ...others].sort((a, b) => (a.status === b.status ? 0 : a.status === STATUS.PENDING ? -1 : 1)
+      || (a.status === STATUS.PENDING ? a.dueDay.localeCompare(b.dueDay) : b.day.localeCompare(a.day)));
     res.set('Cache-Control', 'no-store');
     return res.json({
-      items: rows, today,
+      items: rows, payable, today,
+      pendingWeeks: weeks.filter((w) => w.status === STATUS.PENDING && !w.inProgress).length,
       pendingCents: pending.reduce((sum, item) => sum + item.payableCents, 0),
       pendingCount: pending.length, overdueCount: pending.filter((item) => item.overdue).length,
       ivaPendingCents: rows.filter((item) => item.status === STATUS.PAID_NO_IVA).reduce((sum, item) => sum + (item.ivaCents || 0), 0),
@@ -116,6 +122,65 @@ router.post('/:id/unpay', requireAdministrator, async (req, res) => {
     });
     return res.json({ item: { ...updated, hasReceipt: false } });
   } catch (error) { return send(res, error, 'unpay'); }
+});
+
+// Pagar una semana completa (sábado a viernes) de una máquina (solo admin). Si ya se pagó sin IVA, paga el IVA.
+router.post('/week/pay', requireAdministrator, async (req, res) => {
+  try {
+    const machineId = normalizeMachineId(req.body?.machineId);
+    const start = String(req.body?.weekStart || '');
+    if (!machineId || !isDay(start) || weekStart(start) !== start) throw fail('Semana no válida');
+    const end = addDays(start, 6);
+    const rows = await prisma.partnerSettlement.findMany({ where: { machineId, kind: 'DAILY', day: { gte: start, lte: end } } });
+    if (!rows.length) throw fail('Esa semana no tiene cortes', 404);
+    const receipt = validReceipt(req.body?.receipt);
+    const reference = req.body?.reference ? String(req.body.reference).trim().slice(0, 80) : null;
+    const paidAt = req.body?.paidAt && !Number.isNaN(new Date(req.body.paidAt).getTime()) ? new Date(req.body.paidAt) : new Date();
+    const pending = rows.filter((row) => row.status === STATUS.PENDING);
+    const noIva = rows.filter((row) => row.status === STATUS.PAID_NO_IVA);
+    if (pending.length) {
+      const withoutIva = req.body?.withoutIva === true;
+      for (const row of pending) {
+        await prisma.partnerSettlement.update({ where: { id: row.id }, data: {
+          status: withoutIva && (row.ivaCents || 0) > 0 ? STATUS.PAID_NO_IVA : STATUS.PAID,
+          paidAt, paidById: req.management.userId, reference, receipt } });
+      }
+    } else if (noIva.length) {
+      for (const row of noIva) {
+        const first = row.receipt && typeof row.receipt === 'object' ? row.receipt : {};
+        await prisma.partnerSettlement.update({ where: { id: row.id }, data: { status: STATUS.PAID,
+          receipt: { ...first, iva: { ...receipt, paidAt: paidAt.toISOString(), reference } },
+          reference: [row.reference, reference && `IVA ${reference}`].filter(Boolean).join(' · ').slice(0, 80) || null } });
+      }
+    } else throw fail('Esta semana ya está pagada', 409);
+    return res.json({ ok: true });
+  } catch (error) { return send(res, error, 'pay week'); }
+});
+
+// Deshacer el pago de una semana (solo admin).
+router.post('/week/unpay', requireAdministrator, async (req, res) => {
+  try {
+    const machineId = normalizeMachineId(req.body?.machineId);
+    const start = String(req.body?.weekStart || '');
+    if (!machineId || !isDay(start)) throw fail('Semana no válida');
+    await prisma.partnerSettlement.updateMany({ where: { machineId, kind: 'DAILY', day: { gte: start, lte: addDays(start, 6) } },
+      data: { status: STATUS.PENDING, paidAt: null, paidById: null, reference: null, receipt: null } });
+    return res.json({ ok: true });
+  } catch (error) { return send(res, error, 'unpay week'); }
+});
+
+// Comprobante de una semana (el del primer día pagado).
+router.get('/week/receipt', requireManagement, async (req, res) => {
+  try {
+    const machineId = normalizeMachineId(req.query.machineId);
+    const start = String(req.query.weekStart || '');
+    if (!machineId || !isDay(start)) throw fail('Semana no válida');
+    const row = await prisma.partnerSettlement.findFirst({ where: { machineId, kind: 'DAILY', day: { gte: start, lte: addDays(start, 6) },
+      status: { not: STATUS.PENDING }, ...scopeFor(req.management) }, orderBy: { day: 'asc' } });
+    if (!row?.receipt?.dataUrl) throw fail('Esta semana no tiene comprobante', 404);
+    res.set('Cache-Control', 'no-store');
+    return res.json({ receipt: row.receipt });
+  } catch (error) { return send(res, error, 'week receipt'); }
 });
 
 // Resumen mensual. Socio: el suyo. Admin: ?partnerId=.
