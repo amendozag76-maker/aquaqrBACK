@@ -3,7 +3,8 @@
 // Los días son días calendario de Ciudad de México (UTC-6 todo el año desde 2022).
 //
 // Contrato de comodato (cláusula CUARTA), regla TIERED_MONTHLY:
-//   - Corte diario al `percent`% (20%) + IVA, a pagar a más tardar `payDays` días después.
+//   - Se calcula por día al `percent`% (20%) + IVA y se paga por semana (sábado a viernes), a más tardar el martes
+//     siguiente (adenda No. 1). Cada día conserva su registro; la semana los agrupa para pagar.
 //   - Al cierre del mes se cuentan los garrafones (litros/20) y se aplica el % del rango alcanzado
 //     sobre TODAS las ventas del mes; se paga la diferencia contra los cortes diarios
 //     a más tardar `monthlyDiffDays` días naturales después del cierre.
@@ -45,6 +46,14 @@ function addDays(day, count) {
   date.setUTCDate(date.getUTCDate() + count);
   return date.toISOString().slice(0, 10);
 }
+
+// Semana de pago (adenda No. 1): de sábado a viernes; se paga a más tardar el martes siguiente.
+function weekStart(day) {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay(); // 0 dom … 6 sáb
+  return addDays(day, -((dow + 1) % 7));
+}
+function weekEnd(day) { return addDays(weekStart(day), 6); }
+function weekDue(day) { return addDays(weekEnd(day), 4); }
 
 function dayRange(day) {
   const start = new Date(`${day}T00:00:00${TZ_OFFSET}`);
@@ -169,7 +178,7 @@ async function generateSettlements(now = new Date(), client = prisma) {
         data: [{
           kind: KINDS.DAILY, machineId: machine.id, partnerId: machine.partnerId, day, month: day.slice(0, 7), ...sales,
           shareCents: amounts.shareCents, ivaCents: amounts.ivaCents, payableCents: amounts.payableCents,
-          rule: snapshot, dueDay: addDays(day, snapshot.payDays),
+          rule: snapshot, dueDay: weekDue(day),
         }],
         skipDuplicates: true,
       });
@@ -233,7 +242,7 @@ async function generateMonthlyDiffs(now = new Date(), client = prisma) {
         shareCents: calc.diffShareCents, ivaCents: calc.diffIvaCents, payableCents: calc.diffCents,
         rule: snapshot, detail: { garrafones: calc.garrafones, percent: calc.percent, monthShareCents: calc.shareCents,
           monthIvaCents: calc.ivaCents, dailyPayableCents: calc.dailyPayableCents },
-        dueDay: addDays(last, snapshot.monthlyDiffDays),
+        dueDay: weekDue(addDays(last, 1)),
       }],
       skipDuplicates: true,
     });
@@ -357,9 +366,40 @@ function monthLabel(month) {
   return `${MONTHS[m - 1]} ${year}`;
 }
 
+// Agrupa los cortes diarios por máquina y semana (sábado a viernes) para mostrarlos y pagarlos juntos.
+function groupWeeks(rows, today = mxDay()) {
+  const map = new Map();
+  for (const row of rows) {
+    if ((row.kind || KINDS.DAILY) !== KINDS.DAILY) continue;
+    const start = weekStart(row.day);
+    const key = `${row.machineId}|${start}`;
+    if (!map.has(key)) map.set(key, { kind: 'WEEK', id: `week:${row.machineId}:${start}`, machineId: row.machineId, partnerId: row.partnerId,
+      machine: row.machine, partner: row.partner, weekStart: start, weekEnd: addDays(start, 6), day: addDays(start, 6), dueDay: weekDue(start),
+      dispenses: 0, liters: 0, countedLiters: 0, grossSalesCents: 0, promoExcludedCents: 0, salesCents: 0, shareCents: 0, ivaCents: 0,
+      payableCents: 0, days: [], paidAt: null, reference: null, rule: row.rule });
+    const week = map.get(key);
+    for (const field of ['dispenses', 'liters', 'countedLiters', 'grossSalesCents', 'promoExcludedCents', 'salesCents', 'shareCents', 'ivaCents', 'payableCents']) week[field] += Number(row[field]) || 0;
+    week.days.push({ id: row.id, day: row.day, countedLiters: row.countedLiters, liters: row.liters, salesCents: row.salesCents, promoExcludedCents: row.promoExcludedCents,
+      shareCents: row.shareCents, ivaCents: row.ivaCents, payableCents: row.payableCents, status: row.status });
+    if (row.paidAt && (!week.paidAt || new Date(row.paidAt) > new Date(week.paidAt))) { week.paidAt = row.paidAt; week.reference = row.reference; }
+  }
+  return [...map.values()].map((week) => {
+    const statuses = week.days.map((d) => d.status);
+    week.status = statuses.some((st) => st === STATUS.PENDING) ? STATUS.PENDING : statuses.some((st) => st === STATUS.PAID_NO_IVA) ? STATUS.PAID_NO_IVA : STATUS.PAID;
+    week.days.sort((a, b) => a.day.localeCompare(b.day));
+    week.liters = Math.round(week.liters * 100) / 100;
+    week.countedLiters = Math.round(week.countedLiters * 100) / 100;
+    week.pendingIvaCents = week.days.filter((d) => d.status === STATUS.PAID_NO_IVA).reduce((sum, d) => sum + (d.ivaCents || 0), 0);
+    week.inProgress = week.weekEnd >= today;
+    week.overdue = week.status === STATUS.PENDING && week.dueDay < today;
+    week.hasReceipt = week.status !== STATUS.PENDING;
+    return week;
+  });
+}
+
 module.exports = {
   RULE_TYPES, KINDS, STATUS, GARRAFON_LITERS, DEFAULT_TIERS,
-  fail, mxDay, isDay, isMonth, addDays, dayRange, previousMonth, monthBounds, normalizeRule, normalizeTiers, tierPercent,
+  fail, mxDay, isDay, isMonth, addDays, weekStart, weekEnd, weekDue, dayRange, previousMonth, monthBounds, normalizeRule, normalizeTiers, tierPercent,
   computeAmounts, salesFromDispenses, salesForDay, generateSettlements, machineMonth, generateMonthlyDiffs,
-  buildSummary, monthlySummary, normalizeReimbursements, saveReimbursements, reimbursementTotal, money, monthLabel,
+  groupWeeks, buildSummary, monthlySummary, normalizeReimbursements, saveReimbursements, reimbursementTotal, money, monthLabel,
 };

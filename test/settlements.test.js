@@ -84,7 +84,7 @@ test('genera solo los cortes diarios faltantes de días cerrados con ventas', as
   };
   const result = await S.generateSettlements(new Date('2026-12-20T18:00:00Z'), client);
   assert.deepEqual(created.map((item) => item.day), ['2026-12-16', '2026-12-19']);
-  assert.equal(created[0].dueDay, '2026-12-18');
+  assert.equal(created[0].dueDay, '2026-12-22'); // semana sáb 12 – vie 18 dic, se paga el martes 22
   assert.equal(created[0].salesCents, 3600);
   assert.equal(created[0].payableCents, 835);
   assert.equal(created[0].kind, 'DAILY');
@@ -107,4 +107,25 @@ test('crea la diferencia mensual una sola vez, con vencimiento a 5 días', async
   assert.equal(created[0].day, '2026-12-31');
   assert.equal(created[0].dueDay, '2027-01-05');
   assert.equal(created[0].payableCents, 14616);
+});
+
+test('semana de pago: sábado a viernes, límite el martes siguiente', () => {
+  assert.equal(S.weekStart('2026-12-31'), '2026-12-26');
+  assert.equal(S.weekStart('2026-12-26'), '2026-12-26');
+  assert.equal(S.weekEnd('2026-12-27'), '2027-01-01');
+  assert.equal(S.weekDue('2026-12-27'), '2027-01-05');
+  assert.equal(S.weekDue('2027-01-31'), '2027-02-09'); // semana que cruza de mes: un solo pago
+});
+
+test('groupWeeks suma los días de la semana y calcula su estado', () => {
+  const row = (day, status, pay) => ({ id: day, kind: 'DAILY', machineId: 'AQ-001', day, status, salesCents: 1000, shareCents: 200, ivaCents: 32, payableCents: pay, liters: 20, countedLiters: 20 });
+  const weeks = S.groupWeeks([row('2026-12-27', 'PENDING', 232), row('2026-12-28', 'PAID_NO_IVA', 232), row('2027-01-02', 'PAID', 232)], '2027-01-03');
+  const first = weeks.find((w) => w.weekStart === '2026-12-26');
+  assert.equal(first.days.length, 2);
+  assert.equal(first.payableCents, 464);
+  assert.equal(first.status, 'PENDING');
+  assert.equal(first.dueDay, '2027-01-05');
+  const second = weeks.find((w) => w.weekStart === '2027-01-02');
+  assert.equal(second.status, 'PAID');
+  assert.equal(second.inProgress, true);
 });
