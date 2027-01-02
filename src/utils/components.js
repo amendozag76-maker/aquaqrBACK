@@ -1,0 +1,118 @@
+// src/utils/components.js
+// Vida de las piezas de cada máquina (filtros, membrana, lámpara UV, resina): cuándo se instalaron, cuánto
+// llevan de uso (días y litros), cuándo toca cambiarlas y el historial de cuánto duraron con el agua de ese lugar.
+//   - Instalación: eventos de mantenimiento (cambio de pieza) o la revisión técnica ("Se cambió").
+//   - priorUseDays: días de uso que la pieza ya traía (p. ej. equipo que estuvo en otra ubicación).
+//   - Vida esperada: la de referencia hasta tener historial; con cambios registrados se usa el promedio real.
+//   - Calidad del agua: el cloro después del suavizador agota carbón/mixto; la dureza de salida, la resina.
+const { prisma } = require('../db');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SOON_DAYS = 15;
+
+const COMPONENTS = [
+  { key: 'SEDIMENT', label: 'Cartucho de sedimentos', lifeDays: 90, events: ['SEDIMENT_FILTER'], review: (d) => d.sedimentFilter === 'Se cambió' },
+  { key: 'CARBON', label: 'Cartucho de carbón', lifeDays: 180, events: ['CARBON_FILTER'], review: (d) => d.carbonFilter === 'Se cambió',
+    quality: (r) => (Number(r.chlorineSoft) > 0.1 ? `Hay cloro después del suavizador (${r.chlorineSoft} mg/L): el carbón se está agotando` : null) },
+  { key: 'MIXED', label: 'Filtro mixto', lifeDays: 365, events: ['MIXED_FILTER'], review: () => false,
+    quality: (r) => (Number(r.chlorineSoft) > 0.1 ? `Hay cloro después del suavizador (${r.chlorineSoft} mg/L): revisa también el filtro mixto` : null) },
+  { key: 'RESIN', label: 'Resina del suavizador', lifeDays: 1095, events: ['SOFTENER_RESIN'], review: () => false,
+    quality: (r) => (Number(r.hardnessOut) > 50 ? `La dureza después del suavizador está en ${r.hardnessOut} mg/L: revisa la regeneración o la resina` : null) },
+  { key: 'MEMBRANE', label: 'Membrana', lifeDays: 540, events: ['MEMBRANE'], review: (d) => d.membraneReplaced === true },
+  { key: 'UV', label: 'Lámpara UV', lifeDays: 365, events: ['UV_LAMP'], review: (d) => d.uvReplaced === true,
+    quality: (r) => (r.uvOn === false ? 'La lámpara UV no enciende' : null) },
+];
+
+const avg = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
+const round1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
+
+// Instalaciones de cada pieza, en orden, a partir de eventos y revisiones técnicas.
+function installsFor(component, records) {
+  const list = [];
+  for (const record of records) {
+    const data = record.data || {};
+    const isEvent = record.kind === 'EVENT' && component.events.includes(data.eventType);
+    const isReview = record.kind === 'TECHNICAL' && component.review(data);
+    if (!isEvent && !isReview) continue;
+    list.push({ at: new Date(record.performedAt), priorUseDays: Math.max(0, Number(data.priorUseDays) || 0),
+      source: isEvent ? 'Registro de cambio' : 'Revisión técnica', notes: record.notes || null, initial: data.initial === true });
+  }
+  return list.sort((a, b) => a.at - b.at);
+}
+
+function litersBetween(dispenses, from, to) {
+  return dispenses.reduce((sum, d) => (d.at >= from && d.at < to ? sum + d.liters : sum), 0);
+}
+
+function waterBetween(reviews, from, to) {
+  const inRange = reviews.filter((r) => r.at >= from && r.at <= to);
+  const pick = (key) => round1(avg(inRange.map((r) => Number(r.data[key])).filter((v) => Number.isFinite(v))));
+  return { reviews: inRange.length, tdsIn: pick('tdsIn'), hardnessIn: pick('hardnessIn'), chlorineIn: pick('chlorineIn'), tdsOut: pick('tdsOut') };
+}
+
+// Estado de las piezas de una máquina. records: MaintenanceRecord (EVENT y TECHNICAL); dispenses: [{ at, liters }].
+function computeComponents({ records, dispenses, now = new Date() }) {
+  const reviews = records.filter((r) => r.kind === 'TECHNICAL').map((r) => ({ at: new Date(r.performedAt), data: r.data || {} }))
+    .sort((a, b) => a.at - b.at);
+  const lastReview = reviews[reviews.length - 1] || null;
+  const components = [];
+  const history = [];
+  for (const component of COMPONENTS) {
+    const installs = installsFor(component, records);
+    // Historial: cada instalación hasta la siguiente.
+    const lived = [];
+    for (let i = 0; i < installs.length - 1; i += 1) {
+      const from = installs[i].at, to = installs[i + 1].at;
+      const days = Math.round((to - from) / DAY_MS) + installs[i].priorUseDays;
+      lived.push(days);
+      history.push({ component: component.key, label: component.label, installedAt: from, replacedAt: to, days,
+        priorUseDays: installs[i].priorUseDays, liters: Math.round(litersBetween(dispenses, from, to)),
+        water: waterBetween(reviews, from, to), reason: installs[i + 1].notes || installs[i + 1].source });
+    }
+    const current = installs[installs.length - 1] || null;
+    const learned = lived.length ? Math.round(avg(lived)) : null;
+    const lifeDays = learned || component.lifeDays;
+    const base = { key: component.key, label: component.label, referenceLifeDays: component.lifeDays, learnedLifeDays: learned,
+      lifeDays, basis: learned ? `Promedio real de ${lived.length} cambio(s)` : 'Vida de referencia' };
+    if (!current) { components.push({ ...base, status: 'UNKNOWN', installedAt: null }); continue; }
+    const usedDays = Math.max(0, Math.floor((now - current.at) / DAY_MS)) + current.priorUseDays;
+    const dueAt = new Date(current.at.getTime() + (lifeDays - current.priorUseDays) * DAY_MS);
+    const daysLeft = Math.ceil((dueAt - now) / DAY_MS);
+    const qualityNote = component.quality && lastReview && lastReview.at >= current.at ? component.quality(lastReview.data) : null;
+    const status = daysLeft <= 0 ? 'DUE' : qualityNote ? 'CHECK' : daysLeft <= SOON_DAYS ? 'SOON' : 'OK';
+    components.push({ ...base, status, installedAt: current.at, priorUseDays: current.priorUseDays, usedDays,
+      percent: Math.min(999, Math.round(usedDays / lifeDays * 100)), dueAt, daysLeft,
+      liters: Math.round(litersBetween(dispenses, current.at, now)), qualityNote, water: waterBetween(reviews, current.at, now) });
+  }
+  history.sort((a, b) => b.replacedAt - a.replacedAt);
+  return { components, history };
+}
+
+async function machineComponents(machineId, now = new Date(), client = prisma) {
+  const records = await client.maintenanceRecord.findMany({
+    where: { machineId, kind: { in: ['EVENT', 'TECHNICAL'] } }, orderBy: { performedAt: 'asc' },
+    select: { kind: true, performedAt: true, data: true, notes: true },
+  });
+  const first = records[0]?.performedAt || now;
+  const rows = await client.dispense.findMany({
+    where: { machineId, status: 'COMPLETED', createdAt: { gte: new Date(first.getTime() - 400 * DAY_MS) } },
+    select: { createdAt: true, liters: true },
+  });
+  const dispenses = rows.map((d) => ({ at: new Date(d.createdAt), liters: Number(d.liters) || 0 }));
+  return computeComponents({ records, dispenses, now });
+}
+
+// Avisos: 15 días antes y cuando ya toca (una vez por instalación y nivel).
+async function checkComponentAlerts(now = new Date(), client = prisma) {
+  const { raiseComponentAlert } = require('./machineAlerts');
+  const machines = await client.machine.findMany({ where: { isActive: true }, select: { id: true, name: true } });
+  for (const machine of machines) {
+    const { components } = await machineComponents(machine.id, now, client);
+    for (const item of components) {
+      if (!item.installedAt || !['SOON', 'DUE', 'CHECK'].includes(item.status)) continue;
+      await raiseComponentAlert(machine, item, client).catch((error) => console.error('[components] alerta', machine.id, item.key, error?.message || error));
+    }
+  }
+}
+
+module.exports = { COMPONENTS, SOON_DAYS, computeComponents, machineComponents, checkComponentAlerts };

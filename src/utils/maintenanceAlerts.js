@@ -55,7 +55,7 @@ async function checkMaintenanceAlerts(now = new Date()) {
 }
 
 function startMaintenanceAlerts() {
-  const run = () => checkMaintenanceAlerts().catch((error) => {
+  const run = () => Promise.all([checkMaintenanceAlerts(), require('./components').checkComponentAlerts()]).catch((error) => {
     // Si las tablas aún no existen, no detener el servidor.
     if (error?.code === 'P2021') return;
     console.error('[maintenance-alerts]', error);

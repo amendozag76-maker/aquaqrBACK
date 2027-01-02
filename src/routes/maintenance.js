@@ -233,6 +233,15 @@ router.post('/machines/:id/lab', requireManagedMachine(), async (req, res) => {
   } catch (error) { return send(res, error, 'lab'); }
 });
 
+// Vida de las piezas e historial de reposición (administrador o socio de la máquina).
+router.get('/machines/:id/components', requireManagedMachine(), async (req, res) => {
+  try {
+    const result = await require('../utils/components').machineComponents(req.managedMachine.id);
+    res.set('Cache-Control', 'no-store');
+    return res.json(result);
+  } catch (error) { return send(res, error, 'components'); }
+});
+
 // Evento suelto de mantenimiento: cambio de filtro, membrana, lámpara UV, retrolavado, regeneración (administrador o socio dueño).
 router.post('/machines/:id/events', requireManagedMachine(), async (req, res) => {
   try {

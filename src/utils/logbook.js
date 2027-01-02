@@ -17,10 +17,12 @@ const SECTION_ORDER = ['maintenance', 'sanitization', 'lab'];
 const EVENT_TYPES = {
   SEDIMENT_FILTER: 'Cambio de filtro de sedimentos',
   CARBON_FILTER: 'Cambio de filtro de carbón',
+  MIXED_FILTER: 'Cambio de filtro mixto',
   MEMBRANE: 'Cambio de membrana',
   UV_LAMP: 'Cambio de lámpara UV',
   BACKWASH: 'Retrolavado',
   SOFTENER_REGEN: 'Regeneración del suavizador',
+  SOFTENER_RESIN: 'Cambio de resina del suavizador',
   OTHER: 'Otro',
 };
 
@@ -91,7 +93,12 @@ function buildEvent(body, now = new Date()) {
   const photos = Array.isArray(body?.photos) ? body.photos : [];
   if (photos.length > 2) throw fail('Máximo 2 fotos');
   if (!photos.every(validPhoto)) throw fail('Alguna foto no es válida o es muy pesada');
-  return { performedAt, data: { eventType, eventLabel: EVENT_TYPES[eventType] }, photos, notes };
+  // Días de uso que la pieza ya traía (equipo reubicado); solo informativo para la vida de la pieza.
+  const priorUseDays = Math.min(3650, Math.max(0, Math.round(Number(body?.priorUseDays) || 0)));
+  const data = { eventType, eventLabel: EVENT_TYPES[eventType] };
+  if (priorUseDays) data.priorUseDays = priorUseDays;
+  if (body?.initial === true) data.initial = true;
+  return { performedAt, data, photos, notes };
 }
 
 const yesNo = (value) => (value === true ? 'Sí' : value === false ? 'No' : '—');
