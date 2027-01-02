@@ -134,4 +134,30 @@ async function raiseStuckStart(txId, { action, count, seconds }, client = prisma
   return { alert, created: true };
 }
 
-module.exports = { raiseStuckStart, stuckStartText, raiseLowFlow, lowFlowText, listAlerts, openCount, updateAlert, notify };
+// Pieza por cambiar (filtro, membrana, UV, resina): 15 días antes, cuando ya toca o si el agua indica desgaste.
+async function raiseComponentAlert(machine, item, client = prisma) {
+  const level = item.status === 'DUE' ? 'DUE' : item.status === 'CHECK' ? 'CHECK' : 'SOON';
+  const externalId = `PART:${machine.id}:${item.key}:${new Date(item.installedAt).toISOString().slice(0, 10)}:${level}`;
+  const existing = await client.machineAlert.findUnique({ where: { externalId } });
+  if (existing) return { alert: existing, created: false };
+  const name = machine.name || machine.id;
+  const date = new Date(item.dueAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', timeZone: 'America/Mexico_City' });
+  const title = level === 'DUE' ? `Toca cambiar: ${item.label} · ${name}` : level === 'CHECK' ? `Revisar ${item.label} · ${name}` : `Pronto: ${item.label} · ${name}`;
+  const message = level === 'DUE' ? `${item.label} ya cumplió su vida (${item.usedDays} días de uso, ${item.liters} L despachados). Cámbiala y regístralo en Mantenimiento.`
+    : level === 'CHECK' ? `${item.qualityNote}. Lleva ${item.usedDays} días de uso.`
+    : `${item.label} se cambia alrededor del ${date} (faltan ${item.daysLeft} días). Compra la pieza con tiempo.`;
+  let alert;
+  try {
+    alert = await client.machineAlert.create({ data: { externalId, machineId: machine.id, type: 'PART_' + level,
+      severity: level === 'SOON' ? 'INFO' : 'WARNING', title, message,
+      data: { component: item.key, usedDays: item.usedDays, lifeDays: item.lifeDays, liters: item.liters, dueAt: item.dueAt } } });
+  } catch (error) {
+    const again = await client.machineAlert.findUnique({ where: { externalId } });
+    if (again) return { alert: again, created: false };
+    throw error;
+  }
+  notify(alert, client).catch((error) => console.error('[alerts] aviso de pieza', error));
+  return { alert, created: true };
+}
+
+module.exports = { raiseComponentAlert, raiseStuckStart, stuckStartText, raiseLowFlow, lowFlowText, listAlerts, openCount, updateAlert, notify };
