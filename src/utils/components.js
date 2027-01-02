@@ -35,7 +35,9 @@ function installsFor(component, records) {
     const isReview = record.kind === 'TECHNICAL' && component.review(data);
     if (!isEvent && !isReview) continue;
     list.push({ at: new Date(record.performedAt), priorUseDays: Math.max(0, Number(data.priorUseDays) || 0),
-      source: isEvent ? 'Registro de cambio' : 'Revisión técnica', notes: record.notes || null, initial: data.initial === true });
+      source: isEvent ? 'Registro de cambio' : 'Revisión técnica', notes: record.notes || null, initial: data.initial === true,
+      // Nota interna (p. ej. de dónde venía la pieza): se ve en el panel, no en la bitácora de COFEPRIS.
+      internalNote: data.internalNote || null });
   }
   return list.sort((a, b) => a.at - b.at);
 }
@@ -66,7 +68,7 @@ function computeComponents({ records, dispenses, now = new Date() }) {
       const days = Math.round((to - from) / DAY_MS) + installs[i].priorUseDays;
       lived.push(days);
       history.push({ component: component.key, label: component.label, installedAt: from, replacedAt: to, days,
-        priorUseDays: installs[i].priorUseDays, liters: Math.round(litersBetween(dispenses, from, to)),
+        priorUseDays: installs[i].priorUseDays, internalNote: installs[i].internalNote, liters: Math.round(litersBetween(dispenses, from, to)),
         water: waterBetween(reviews, from, to), reason: installs[i + 1].notes || installs[i + 1].source });
     }
     const current = installs[installs.length - 1] || null;
@@ -80,7 +82,7 @@ function computeComponents({ records, dispenses, now = new Date() }) {
     const daysLeft = Math.ceil((dueAt - now) / DAY_MS);
     const qualityNote = component.quality && lastReview && lastReview.at >= current.at ? component.quality(lastReview.data) : null;
     const status = daysLeft <= 0 ? 'DUE' : qualityNote ? 'CHECK' : daysLeft <= SOON_DAYS ? 'SOON' : 'OK';
-    components.push({ ...base, status, installedAt: current.at, priorUseDays: current.priorUseDays, usedDays,
+    components.push({ ...base, status, installedAt: current.at, priorUseDays: current.priorUseDays, internalNote: current.internalNote, usedDays,
       percent: Math.min(999, Math.round(usedDays / lifeDays * 100)), dueAt, daysLeft,
       liters: Math.round(litersBetween(dispenses, current.at, now)), qualityNote, water: waterBetween(reviews, current.at, now) });
   }

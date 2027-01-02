@@ -98,6 +98,9 @@ function buildEvent(body, now = new Date()) {
   const data = { eventType, eventLabel: EVENT_TYPES[eventType] };
   if (priorUseDays) data.priorUseDays = priorUseDays;
   if (body?.initial === true) data.initial = true;
+  // Nota interna: solo para el panel de Agua/24, no se imprime en la bitácora de COFEPRIS.
+  const internalNote = body?.internalNote ? String(body.internalNote).trim().slice(0, 300) : '';
+  if (internalNote) data.internalNote = internalNote;
   return { performedAt, data, photos, notes };
 }
 
