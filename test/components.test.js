@@ -34,3 +34,14 @@ test('toca cambiar al cumplir la vida', () => {
   const { components } = C.computeComponents({ records: [ev('SEDIMENT_FILTER', '2026-12-21')], dispenses: [], now });
   assert.equal(components.find((c) => c.key === 'SEDIMENT').status, 'DUE');
 });
+
+test('sin historial, la vida se ajusta por el agua de entrada real', () => {
+  const now = new Date('2027-01-01T12:00:00-06:00');
+  const records = [ev('SOFTENER_RESIN', '2026-12-21'), ev('MEMBRANE', '2026-12-21'), rev('2026-12-28', { hardnessIn: 600, tdsIn: 384 })];
+  const { components } = C.computeComponents({ records, dispenses: [], now });
+  const resin = components.find((c) => c.key === 'RESIN');
+  assert.equal(resin.lifeDays, 365); // 730 × 300/600
+  assert.match(resin.basis, /dureza de entrada/);
+  const membrane = components.find((c) => c.key === 'MEMBRANE');
+  assert.equal(membrane.lifeDays, Math.round(540 * 500 / 384));
+});
