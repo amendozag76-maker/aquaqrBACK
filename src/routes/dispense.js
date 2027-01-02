@@ -1671,6 +1671,9 @@ router.get('/config', async (req, res) => {
 });
 
 router.post('/config/pulses', requireManagedMachine('body', 'machineId', true), async (req, res) => {
+  if (req.management.role !== 'ADMIN' && req.management.partnerType !== 'OWNER') {
+    return res.status(403).json({ error: 'La calibración la hace Agua/24. Pídele al administrador si el llenado no es correcto.' });
+  }
   const hardwareId = normalizeHardwareId(req.managedMachine.hardwareId);
   if (!hardwareId) return res.status(400).json({ error: 'Configura el hardware de la máquina antes de calibrarla' });
   const pulsesPerLiter = Number(req.body?.pulsesPerLiter);

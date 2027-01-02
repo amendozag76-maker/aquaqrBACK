@@ -1,8 +1,20 @@
 const { getManagedMachine, normalizeMachineId, normalizeHardwareId } = require('./managementAccess');
 const error = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
+// El anfitrión solo ve el precio: lo fija Agua/24 por contrato. El dueño sí puede cambiarlo en sus máquinas.
+const canSetPrice = (principal) => principal?.role === 'ADMIN' || principal?.partnerType === 'OWNER';
+
 function buildMachineSettings(body, existing, principal) {
   const data = {};
+  if (!canSetPrice(principal)) {
+    for (const [field, pesos] of [['pricePerGarrafonCents', 'pricePerGarrafon'], ['price10LCents', 'price10L'], ['price5LCents', 'price5L']]) {
+      const raw = body[field] !== undefined ? body[field] : body[pesos];
+      if (raw === undefined) continue;
+      const amount = raw === null || raw === '' ? null : body[field] !== undefined ? Number(raw) : Math.round(Number(raw) * 100);
+      if (amount !== (existing?.[field] ?? null)) throw error('El precio lo fija Agua/24. Pídele al administrador si necesitas cambiarlo.', 403);
+      delete body[field]; delete body[pesos];
+    }
+  }
   for (const field of ['name', 'location', 'address']) {
     if (body[field] !== undefined) {
       if (typeof body[field] !== 'string' && body[field] !== null) throw error('Datos de máquina inválidos');
@@ -77,4 +89,4 @@ async function saveManagedMachine(client, principal, machineId, body, allowCreat
   }, { isolationLevel: 'Serializable' });
 }
 
-module.exports = { buildMachineSettings, saveManagedMachine };
+module.exports = { buildMachineSettings, saveManagedMachine, canSetPrice };

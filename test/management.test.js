@@ -138,7 +138,7 @@ test.beforeEach(() => {
   credentialError = null;
   users = [
     { id: 'admin', role: 'ADMIN', managementAccessActive: true },
-    { id: 'partner-1', role: 'PARTNER', name: 'Socio Uno', managementAccessActive: true },
+    { id: 'partner-1', role: 'PARTNER', partnerType: 'OWNER', name: 'Socio Uno', managementAccessActive: true },
     { id: 'partner-2', role: 'PARTNER', name: 'Socio Dos', managementAccessActive: true },
     { id: 'customer', role: 'CUSTOMER', managementAccessActive: true },
   ];
@@ -235,7 +235,7 @@ test('an existing Google customer becomes a partner on the same account only aft
   assert.deepEqual((await request('/monitor/machines', id)).data.items.map((machine) => machine.id), ['AQ-001']);
 });
 
-test('partner can edit prices and machine details, but cannot reassign, rewire, create or delete machines', async () => {
+test('owner partner can edit prices and machine details, but cannot reassign, rewire, create or delete machines', async () => {
   assert.equal((await request('/monitor/machines/AQ-002', 'partner-1', 'PUT', { name: 'Other' })).status, 404);
   assert.equal((await request('/monitor/machines/AQ-001', 'partner-1', 'PUT', { name: 'Mi sucursal', pricePerGarrafon: '50' })).status, 200);
   assert.equal(machines[0].name, 'Mi sucursal');
@@ -245,6 +245,15 @@ test('partner can edit prices and machine details, but cannot reassign, rewire, 
   assert.equal((await request('/monitor/machines/AQ-001', 'partner-1', 'PUT', { partnerId: 'partner-2' })).status, 403);
   assert.equal((await request('/monitor/machines', 'partner-1', 'POST', { id: 'NEW' })).status, 403);
   assert.equal((await request('/monitor/machines/AQ-001', 'partner-1', 'DELETE')).status, 403);
+});
+
+test('host partner sees the price and calibration but cannot change them', async () => {
+  assert.equal((await request('/monitor/machines/AQ-002', 'partner-2', 'PUT', { pricePerGarrafon: '50' })).status, 403);
+  assert.equal(machines[1].pricePerGarrafonCents, 3500);
+  assert.equal((await request('/monitor/machines/AQ-002', 'partner-2', 'PUT', { name: 'Lavandería', pricePerGarrafon: '35.00' })).status, 200);
+  assert.equal(machines[1].name, 'Lavandería');
+  assert.equal((await request('/dispense/config/pulses', 'partner-2', 'POST', { machineId: 'AQ-002', hardwareId: '02', pulsesPerLiter: 400 })).status, 403);
+  assert.equal((await request('/dispense/config?machineId=AQ-002&hardwareId=02', 'partner-2')).status, 200);
 });
 
 test('calibration and manual hardware operations reject foreign machines and hardware spoofing', async () => {
