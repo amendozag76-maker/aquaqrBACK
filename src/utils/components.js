@@ -3,6 +3,8 @@
 // llevan de uso (días y litros), cuándo toca cambiarlas y el historial de cuánto duraron con el agua de ese lugar.
 //   - Instalación: eventos de mantenimiento (cambio de pieza) o la revisión técnica ("Se cambió").
 //   - priorUseDays: días de uso que la pieza ya traía (p. ej. equipo que estuvo en otra ubicación).
+//   - Vida de referencia: etiquetas del fabricante (filtro mixto 18 meses, suavizador 2 años), lámpara UV 9,000 h (~12 meses);
+//     cartuchos pulidor y carbón block de 10" después de la ósmosis, 6 meses. La membrana 18 meses.
 //   - Vida esperada: la de referencia hasta tener historial; con cambios registrados se usa el promedio real.
 //   - Calidad del agua: el cloro después del suavizador agota carbón/mixto; la dureza de salida, la resina.
 const { prisma } = require('../db');
@@ -11,17 +13,33 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SOON_DAYS = 15;
 
 const COMPONENTS = [
-  { key: 'SEDIMENT', label: 'Cartucho de sedimentos', lifeDays: 90, events: ['SEDIMENT_FILTER'], review: (d) => d.sedimentFilter === 'Se cambió' },
-  { key: 'CARBON', label: 'Cartucho de carbón', lifeDays: 180, events: ['CARBON_FILTER'], review: (d) => d.carbonFilter === 'Se cambió',
+  { key: 'SEDIMENT', label: 'Cartucho pulidor (sedimentos 5 µm)', lifeDays: 180, events: ['SEDIMENT_FILTER'], review: (d) => d.sedimentFilter === 'Se cambió' },
+  { key: 'CARBON', label: 'Cartucho de carbón block', lifeDays: 180, events: ['CARBON_FILTER'], review: (d) => d.carbonFilter === 'Se cambió',
     quality: (r) => (Number(r.chlorineSoft) > 0.1 ? `Hay cloro después del suavizador (${r.chlorineSoft} mg/L): el carbón se está agotando` : null) },
-  { key: 'MIXED', label: 'Filtro mixto', lifeDays: 365, events: ['MIXED_FILTER'], review: () => false,
+  { key: 'MIXED', label: 'Filtro mixto (medios)', lifeDays: 540, events: ['MIXED_FILTER'], review: () => false,
     quality: (r) => (Number(r.chlorineSoft) > 0.1 ? `Hay cloro después del suavizador (${r.chlorineSoft} mg/L): revisa también el filtro mixto` : null) },
-  { key: 'RESIN', label: 'Resina del suavizador', lifeDays: 1095, events: ['SOFTENER_RESIN'], review: () => false,
+  { key: 'RESIN', label: 'Resina del suavizador', lifeDays: 730, events: ['SOFTENER_RESIN'], review: () => false,
     quality: (r) => (Number(r.hardnessOut) > 50 ? `La dureza después del suavizador está en ${r.hardnessOut} mg/L: revisa la regeneración o la resina` : null) },
   { key: 'MEMBRANE', label: 'Membrana', lifeDays: 540, events: ['MEMBRANE'], review: (d) => d.membraneReplaced === true },
-  { key: 'UV', label: 'Lámpara UV', lifeDays: 365, events: ['UV_LAMP'], review: (d) => d.uvReplaced === true,
+  { key: 'UV', label: 'Lámpara UV (Polaris UVA-4C)', lifeDays: 365, events: ['UV_LAMP'], review: (d) => d.uvReplaced === true,
     quality: (r) => (r.uvOn === false ? 'La lámpara UV no enciende' : null) },
 ];
+
+// Ajuste por la calidad del agua de entrada (promedio de las revisiones técnicas): a más carga, menos vida.
+// nominal = agua "típica" para la que aplica la vida de referencia; el factor se limita entre 0.5 y 1.5.
+const WATER_ADJUST = {
+  MIXED: { field: 'chlorineIn', nominal: 1.0, name: 'cloro de entrada', unit: 'mg/L' },
+  CARBON: { field: 'chlorineIn', nominal: 1.0, name: 'cloro de entrada', unit: 'mg/L' },
+  RESIN: { field: 'hardnessIn', nominal: 300, name: 'dureza de entrada', unit: 'mg/L' },
+  MEMBRANE: { field: 'tdsIn', nominal: 500, name: 'TDS de entrada', unit: 'ppm' },
+};
+function waterFactor(key, water) {
+  const rule = WATER_ADJUST[key];
+  const value = rule && water ? Number(water[rule.field]) : NaN;
+  if (!rule || !Number.isFinite(value) || value <= 0) return { factor: 1, note: null };
+  const factor = Math.min(1.5, Math.max(0.5, rule.nominal / value));
+  return { factor, note: `Ajustada por ${rule.name} promedio de ${value} ${rule.unit} (referencia ${rule.nominal})` };
+}
 
 const avg = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
 const round1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
@@ -73,9 +91,13 @@ function computeComponents({ records, dispenses, now = new Date() }) {
     }
     const current = installs[installs.length - 1] || null;
     const learned = lived.length ? Math.round(avg(lived)) : null;
-    const lifeDays = learned || component.lifeDays;
+    // Sin historial propio: vida de referencia ajustada por el agua de entrada real de esta máquina.
+    const waterNow = current ? waterBetween(reviews, current.at, now) : null;
+    const adjust = learned ? { factor: 1, note: null } : waterFactor(component.key, waterNow);
+    const lifeDays = learned || Math.round(component.lifeDays * adjust.factor);
     const base = { key: component.key, label: component.label, referenceLifeDays: component.lifeDays, learnedLifeDays: learned,
-      lifeDays, basis: learned ? `Promedio real de ${lived.length} cambio(s)` : 'Vida de referencia' };
+      lifeDays, waterFactor: Math.round(adjust.factor * 100) / 100,
+      basis: learned ? `Promedio real de ${lived.length} cambio(s)` : adjust.note || 'Vida de referencia del fabricante' };
     if (!current) { components.push({ ...base, status: 'UNKNOWN', installedAt: null }); continue; }
     const usedDays = Math.max(0, Math.floor((now - current.at) / DAY_MS)) + current.priorUseDays;
     const dueAt = new Date(current.at.getTime() + (lifeDays - current.priorUseDays) * DAY_MS);
@@ -84,7 +106,7 @@ function computeComponents({ records, dispenses, now = new Date() }) {
     const status = daysLeft <= 0 ? 'DUE' : qualityNote ? 'CHECK' : daysLeft <= SOON_DAYS ? 'SOON' : 'OK';
     components.push({ ...base, status, installedAt: current.at, priorUseDays: current.priorUseDays, internalNote: current.internalNote, usedDays,
       percent: Math.min(999, Math.round(usedDays / lifeDays * 100)), dueAt, daysLeft,
-      liters: Math.round(litersBetween(dispenses, current.at, now)), qualityNote, water: waterBetween(reviews, current.at, now) });
+      liters: Math.round(litersBetween(dispenses, current.at, now)), qualityNote, water: waterNow });
   }
   history.sort((a, b) => b.replacedAt - a.replacedAt);
   return { components, history };
