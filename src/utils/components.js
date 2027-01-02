@@ -3,6 +3,8 @@
 // llevan de uso (días y litros), cuándo toca cambiarlas y el historial de cuánto duraron con el agua de ese lugar.
 //   - Instalación: eventos de mantenimiento (cambio de pieza) o la revisión técnica ("Se cambió").
 //   - priorUseDays: días de uso que la pieza ya traía (p. ej. equipo que estuvo en otra ubicación).
+//   - Vida de referencia: etiquetas del fabricante (filtro mixto 18 meses, suavizador 2 años), lámpara UV 9,000 h (~12 meses);
+//     cartuchos pulidor y carbón block de 10" después de la ósmosis, 6 meses. La membrana 18 meses.
 //   - Vida esperada: la de referencia hasta tener historial; con cambios registrados se usa el promedio real.
 //   - Calidad del agua: el cloro después del suavizador agota carbón/mixto; la dureza de salida, la resina.
 const { prisma } = require('../db');
@@ -11,15 +13,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SOON_DAYS = 15;
 
 const COMPONENTS = [
-  { key: 'SEDIMENT', label: 'Cartucho de sedimentos', lifeDays: 90, events: ['SEDIMENT_FILTER'], review: (d) => d.sedimentFilter === 'Se cambió' },
-  { key: 'CARBON', label: 'Cartucho de carbón', lifeDays: 180, events: ['CARBON_FILTER'], review: (d) => d.carbonFilter === 'Se cambió',
+  { key: 'SEDIMENT', label: 'Cartucho pulidor (sedimentos 5 µm)', lifeDays: 180, events: ['SEDIMENT_FILTER'], review: (d) => d.sedimentFilter === 'Se cambió' },
+  { key: 'CARBON', label: 'Cartucho de carbón block', lifeDays: 180, events: ['CARBON_FILTER'], review: (d) => d.carbonFilter === 'Se cambió',
     quality: (r) => (Number(r.chlorineSoft) > 0.1 ? `Hay cloro después del suavizador (${r.chlorineSoft} mg/L): el carbón se está agotando` : null) },
-  { key: 'MIXED', label: 'Filtro mixto', lifeDays: 365, events: ['MIXED_FILTER'], review: () => false,
+  { key: 'MIXED', label: 'Filtro mixto (medios)', lifeDays: 540, events: ['MIXED_FILTER'], review: () => false,
     quality: (r) => (Number(r.chlorineSoft) > 0.1 ? `Hay cloro después del suavizador (${r.chlorineSoft} mg/L): revisa también el filtro mixto` : null) },
-  { key: 'RESIN', label: 'Resina del suavizador', lifeDays: 1095, events: ['SOFTENER_RESIN'], review: () => false,
+  { key: 'RESIN', label: 'Resina del suavizador', lifeDays: 730, events: ['SOFTENER_RESIN'], review: () => false,
     quality: (r) => (Number(r.hardnessOut) > 50 ? `La dureza después del suavizador está en ${r.hardnessOut} mg/L: revisa la regeneración o la resina` : null) },
   { key: 'MEMBRANE', label: 'Membrana', lifeDays: 540, events: ['MEMBRANE'], review: (d) => d.membraneReplaced === true },
-  { key: 'UV', label: 'Lámpara UV', lifeDays: 365, events: ['UV_LAMP'], review: (d) => d.uvReplaced === true,
+  { key: 'UV', label: 'Lámpara UV (Polaris UVA-4C)', lifeDays: 365, events: ['UV_LAMP'], review: (d) => d.uvReplaced === true,
     quality: (r) => (r.uvOn === false ? 'La lámpara UV no enciende' : null) },
 ];
 
